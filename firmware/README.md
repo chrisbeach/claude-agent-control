@@ -126,8 +126,9 @@ each lights in its state's colour, fully saturated, while that count is above ze
 and the NEEDS INPUT one pulses like its pill. The DONE light only counts sessions
 that still have something for you to do. Wire the strip's data line to GPIO 6 (the
 `AD` pin of the board's Sensor header, the one GPIO the board leaves free) and power
-it from that header's 3V3 and GND; brightness is capped at 96/255 so three LEDs draw
-about 70 mA. Then set `leds_gpio = 6` (and `leds_reversed = 1` if the strip's first
+it from that header's 3V3 and GND; they run at full brightness, and as
+the colours are fully saturated three LEDs draw at most about 120 mA, well within
+the board's 800 mA 3.3 V regulator (an SGM2212). Then set `leds_gpio = 6` (and `leds_reversed = 1` if the strip's first
 LED is under the right-hand count) in `secrets.ini`. The counts are drawn 86 px
 (16.5 mm) apart around the screen's centre line, so LEDs mounted above the glass at
 that spacing each sit over their own count.

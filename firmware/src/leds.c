@@ -16,7 +16,7 @@
  * leds_dark(true) (POST /screen?on=0, main.c) blacks every band out until leds_dark(false);
  * colours set meanwhile are kept and shown then.
  * Every colour is scaled by LEDS_CAP/255, hue kept: the strip runs off the board's 3.3 V
- * regulator, which also feeds the ESP32. */
+ * regulator (an 800 mA SGM2212), which also feeds the ESP32. */
 #include "leds.h"
 
 #include <math.h>
@@ -36,7 +36,9 @@
 
 #define LEDS 3
 #define LEDS_CLEARED 60 /* a whole metre of 60/m, in case the strip is not cut yet */
-#define LEDS_CAP 96     /* of 255 per channel: 3 LEDs at most ~70 mA */
+#define LEDS_CAP 255    /* of 255 per channel: full. Colours are fully saturated (at most two channels lit), so
+                         * 3 LEDs draw at most ~120 mA of the 3V3 regulator's 800 mA (SGM2212-3.3, Waveshare's
+                         * schematic); it was 96 (~38 %), too dim behind a translucent printed case */
 #define FRAME_MS 20     /* a pulsing band is redrawn 50 times a second */
 
 static const char *TAG = "leds";

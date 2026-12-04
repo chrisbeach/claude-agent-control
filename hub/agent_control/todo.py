@@ -37,6 +37,16 @@ SYSTEM_PROMPT = (
 )
 WAITING_NOTE = ("The session is now stopped WAITING for the user: a permission prompt for its last tool call, "
                 "or a question it asked. Say what they must answer or approve.")
+INTERRUPTED_NOTE = ("The user INTERRUPTED this turn before it finished (or turned down the tool call it was about to make), "
+                    "and the session is now stopped waiting for their further instructions. Say what they need to tell it, "
+                    "e.g. \"Say how to go on with the migration\" or \"Give new instructions\".")
+
+
+def note_for(session):
+    """What to tell the model about how a probe's session stopped, if anything."""
+    if session.get("interrupted"):
+        return INTERRUPTED_NOTE
+    return WAITING_NOTE if session.get("status") == "waiting" else ""
 
 
 class Todos:
@@ -58,8 +68,8 @@ class Todos:
         ended = self.own_pids.get(pid)
         return ended is not None and (ended == 0 or time.time() - ended < OWN_PID_GRACE_SECONDS)
 
-    def want(self, reply_id, reply, waiting=False):
-        """Asks about a turn not yet asked about. Returns at once; on_change runs when the answer is in."""
+    def want(self, reply_id, reply, note=""):
+        """Asks about a turn not yet asked about (`note`, WAITING_NOTE or INTERRUPTED_NOTE, says how it ended). Returns at once; on_change runs when the answer is in."""
         if not reply_id or not reply or reply_id in self.answers:
             if reply_id in self.answers:
                 self.answers.move_to_end(reply_id)
@@ -67,10 +77,10 @@ class Todos:
         self.answers[reply_id] = PENDING
         while len(self.answers) > KEEP_TURNS:
             self.answers.popitem(last=False)
-        asyncio.get_running_loop().create_task(self._ask(reply_id, reply, waiting))
+        asyncio.get_running_loop().create_task(self._ask(reply_id, reply, note))
 
-    async def _ask(self, reply_id, reply, waiting):
-        prompt = (WAITING_NOTE + "\n\n" if waiting else "") + "The session's last turn:\n\n" + reply
+    async def _ask(self, reply_id, reply, note):
+        prompt = (note + "\n\n" if note else "") + "The session's last turn:\n\n" + reply
         try:
             async with self._slots:
                 line = await self.ask(prompt)

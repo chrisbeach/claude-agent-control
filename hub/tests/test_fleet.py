@@ -30,6 +30,7 @@ def test_states_from_the_cli_fields():
     assert fleet.status_of(FINISHED) == "done"  # at rest with a transcript: it has finished something
     assert fleet.status_of(UNUSED) == "idle"    # at rest and never asked anything
     assert fleet.status_of(WAITING) == "waiting"
+    assert fleet.status_of({**FINISHED, "interrupted": True}) == "waiting"  # stopped by its person: awaiting what next
     assert fleet.status_of(HEADLESS) == "running"  # alive with no status: a `claude -p` run
     assert fleet.status_of({"id": "bg1", "kind": "background", "state": "blocked"}) == "waiting"
     assert fleet.status_of({"id": "bg1", "kind": "background", "state": "done"}) == "done"

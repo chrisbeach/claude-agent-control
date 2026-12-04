@@ -48,11 +48,14 @@ def display_text(text, limit):
 
 def status_of(raw, worked=False):
     """One of the display's states, or None for a session the list says nothing recognisable about.
-    A session at rest is done when it has been used (the probe's `used`: it has a transcript) or when the hub
-    has itself seen it mid-turn (`worked`, which is all there is for a host whose probe cannot say); a session
-    at rest that has never been asked anything is idle."""
+    A session at rest whose last turn the person stopped (the probe's `interrupted`) is waiting on them for what
+    to do next. Otherwise a session at rest is done when it has been used (the probe's `used`: it has a
+    transcript) or when the hub has itself seen it mid-turn (`worked`, which is all there is for a host whose
+    probe cannot say); a session at rest that has never been asked anything is idle."""
     if raw.get("status") in FROM_STATUS:
         status = FROM_STATUS[raw["status"]]
+        if status == IDLE and raw.get("interrupted"):
+            return WAITING
         return DONE if status == IDLE and (raw.get("used") or worked) else status
     if raw.get("state") in FROM_STATE:
         return FROM_STATE[raw["state"]]

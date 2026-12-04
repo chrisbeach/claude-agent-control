@@ -9,7 +9,9 @@ Whether a session has been used yet, and its title, come from the Agent SDK's
 `get_session_info` when that package is importable; without it sessions are listed
 under their own names only and nothing is said about use. For a used session at rest
 or waiting on the person, its transcript also gives its last turn (`reply`,
-`replyId`), which the hub boils down to the line of what is left to do.
+`replyId`), which the hub boils down to the line of what is left to do, and
+`interrupted` when the person stopped that turn (Esc) before it finished: the CLI
+lists such a session as idle, though it is waiting on them for what to do next.
 Every session also carries `cost`: what its transcript (and its subagents') records
 of the tokens it has spent, weighted by price (see TOKEN_WEIGHTS).
 
@@ -45,7 +47,10 @@ AT_REST = ("idle", "waiting")
 TOKEN_WEIGHTS = {"input_tokens": 1.0, "cache_5m": 1.25, "cache_1h": 2.0, "cache_read_input_tokens": 0.1, "output_tokens": 5.0}
 CONFIG_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 _costs = {}          # sessionId -> SessionCost: transcripts are read once, then only what has been added
-_turns = {}          # sessionId -> ((activeAt, status), (reply, replyId)): a transcript is read again only once it changes
+_turns = {}          # sessionId -> ((activeAt, status), (reply, replyId, interrupted)): a transcript is read again only once it changes
+# The text of the user message the CLI writes when the person stops a turn: "[Request interrupted by user]", or
+# "... for tool use]" when they turned down a tool call.
+INTERRUPTED_MARK = "[Request interrupted by user"
 
 
 def find_claude():
@@ -185,6 +190,12 @@ def _is_prompt(entry):
     return any(b.get("type") == "text" for b in blocks) and not any(b.get("type") == "tool_result" for b in blocks)
 
 
+def _is_interruption(entry):
+    """The marker the CLI writes when the person stops a turn: a user message of that text alone."""
+    texts = [b.get("text", "").strip() for b in _blocks((entry.get("message") or {}).get("content")) if b.get("type") == "text"]
+    return entry.get("type") == "user" and bool(texts) and all(t.startswith(INTERRUPTED_MARK) for t in texts)
+
+
 def _messages_back(entries):
     """The conversation's messages from the newest back, along their parentUuid links. A compaction cuts that
     chain: its summary hangs off a compact boundary whose only link back is logicalParentUuid. The walk follows
@@ -202,19 +213,24 @@ def _messages_back(entries):
 
 
 def last_turn(entries):
-    """(text, uuid of its newest message) for the latest turn in a transcript's entries (file order): the prompt
-    that started it, everything the session said since, and the tool calls of its final message (what a
-    permission prompt or a question is about). None when there is no turn."""
-    said, prompt, newest = [], None, None
+    """(text, uuid of its newest message, interrupted) for the latest turn in a transcript's entries (file order):
+    the prompt that started it, everything the session said since, and the tool calls of its final message (what
+    a permission prompt or a question is about). `interrupted` is true when the person stopped the turn and has
+    said nothing since. None when there is no turn."""
+    said, prompt, newest, interrupted, spoke = [], None, None, False, False
     for entry in _messages_back(entries):
         if entry["type"] == "user":
-            if _is_prompt(entry):
+            if _is_interruption(entry):
+                interrupted = interrupted or newest is None
+                said.append("[the user interrupted the session here]")
+            elif _is_prompt(entry):
                 prompt = entry
                 break
             newest = newest or entry
             continue
-        final = newest is None
-        newest = newest or entry
+        # its final message: the newest, or the one the person stopped (what it was about to do)
+        final = not spoke and (newest is None or interrupted)
+        spoke, newest = True, newest or entry
         for b in reversed(_blocks((entry.get("message") or {}).get("content"))):
             if b.get("type") == "text" and b.get("text", "").strip():
                 said.append(b["text"].strip())
@@ -227,7 +243,7 @@ def last_turn(entries):
     if prompt is not None:
         asked = "\n".join(b.get("text", "") for b in _blocks(prompt["message"].get("content")) if b.get("type") == "text")
         text = f"USER ASKED:\n{asked.strip()[:PROMPT_CHARS]}\n\nSESSION SAID:\n{text}"
-    return text, newest["uuid"]
+    return text, newest["uuid"], interrupted
 
 
 def read_transcript(path):
@@ -245,7 +261,8 @@ def read_transcript(path):
 
 
 def add_last_turn(session):
-    """Adds `reply` and `replyId` to a used session that has stopped: at rest, or waiting on the person."""
+    """Adds `reply` and `replyId` to a used session that has stopped (at rest, or waiting on the person), and
+    `interrupted` when the person stopped its last turn."""
     if not session.get("used") or session.get("status") not in AT_REST:
         return
     sid, mark = session["sessionId"], (session.get("activeAt"), session.get("status"))
@@ -258,7 +275,9 @@ def add_last_turn(session):
             return
         known = _turns[sid] = (mark, turn)
     if known[1]:
-        session["reply"], session["replyId"] = known[1]
+        session["reply"], session["replyId"], interrupted = known[1]
+        if interrupted:
+            session["interrupted"] = True
 
 
 def snapshot():

@@ -133,7 +133,7 @@ class Hub:
             host.sessions = [s for s in report.get("sessions") or [] if isinstance(s, dict) and not self.own_run(host, s)]
             if self.todos:
                 for s in host.sessions:
-                    self.todos.want(s.get("replyId"), s.get("reply"), waiting=s.get("status") == "waiting")
+                    self.todos.want(s.get("replyId"), s.get("reply"), note=todo.note_for(s))
         self.publish()
 
     def own_run(self, host, session):

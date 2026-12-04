@@ -91,21 +91,33 @@ explains each one):
 ## Session states
 
 In the order the list shows them: `waiting` (blocked on you: a permission prompt, a
-question), `failed` (a background session), `done` (it has finished what it was
-asked: a result to look at), `working`, `running` (a headless `claude -p` run: alive,
-no finer state), `idle` (a session nobody has used yet) and `stopped`.
+question, or a turn you interrupted), `failed` (a background session), `done` (it has
+finished what it was asked: a result to look at), `working`, `running` (a headless
+`claude -p` run: alive, no finer state), `idle` (a session nobody has used yet) and
+`stopped`.
 
 The CLI has one word, "idle", for every session at rest. The hub calls such a
 session `done` when it has been used (it has a transcript, which the Agent SDK finds)
 and `idle` when it has not. On a machine where the SDK cannot be imported the probe
 cannot tell, and a session at rest becomes `done` only once the hub has itself seen it
-working. `done` lasts until the next prompt or the end of the session. A machine whose
-probe has been silent for 12 s is shown as OFF and its sessions are withdrawn.
+working. `done` lasts until the next prompt or the end of the session.
+
+A session at rest whose last turn you interrupted (Esc mid-turn, or a tool call turned
+down at its permission prompt) is `waiting`, shown as NEEDS INPUT, not `done`: it
+stopped short and wants to be told what to do next. The probe sees this in the
+transcript, where the newest message is the CLI's "[Request interrupted by user]"
+marker, and adds `"interrupted": true` to the session; so, like `done`, it needs the
+Agent SDK on that machine. Its time counts from the moment it was stopped, and a new
+prompt makes it `working` again.
+
+A machine whose probe has been silent for 12 s is shown as OFF and its sessions are
+withdrawn.
 
 ## Titles on other machines
 
 Without the Agent SDK a machine's sessions are listed by name, with no title, no
-to-do line and no idle/done distinction. To give a machine the SDK:
+to-do line, no idle/done distinction and no telling an interrupted turn from a
+finished one. To give a machine the SDK:
 
     ./bootstrap-host.sh laptop buildbox    # a venv at ~/.local/share/agent-control/venv there, no sudo
 
@@ -174,13 +186,16 @@ point.
 
 A session that has stopped (DONE, FAILED or NEEDS INPUT) gets a second line: what is
 outstanding for you, e.g. "APPROVE GIT PUSH ORIGIN MAIN" or "NOTHING - ALL TESTS
-PASS". The probe sends the session's last turn, read from its transcript; if Claude
-Code has compacted the session since (it does so to sessions left idle), that is
-still the turn before the compaction, not its summary. The hub puts each new turn
-once to `claude -p --model haiku` (thinking, tools and MCP off, run in an empty
-directory, `~/.cache/agent-control/todo`) and keeps the answer. That is one short
-call on your Claude plan per finished turn. A line that starts with NOTHING dims the
-row. The hub's own `claude -p` runs are left off the display.
+PASS". For a turn you interrupted it says what the session needs to hear from you
+("SAY WHETHER TO RERUN THE MIGRATION"), never NOTHING; that turn keeps the prompt
+that started it and the tool call you stopped. The probe sends the session's last
+turn, read from its transcript; if Claude Code has compacted the session since (it
+does so to sessions left idle), that is still the turn before the compaction, not its
+summary. The hub puts each new turn once to `claude -p --model haiku` (thinking,
+tools and MCP off, run in an empty directory, `~/.cache/agent-control/todo`) and
+keeps the answer. That is one short call on your Claude plan per finished turn. A
+line that starts with NOTHING dims the row. The hub's own `claude -p` runs are left
+off the display.
 
 ## Usage gauges
 

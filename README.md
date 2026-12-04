@@ -42,9 +42,9 @@ so they are what the panel shows; the white circle marks where the finger touche
 ## What it shows
 
 - **One row per live session**: its state, how long it has been in that state, the
-  tokens it has used, its title and machine. Sessions waiting for you come first, then
-  finished ones (latest first), then those working, then new sessions nobody has used
-  yet.
+  tokens it has used, its title and machine. Sessions waiting for you come first (a
+  permission prompt, a question, or a turn you stopped with Esc), then finished ones
+  (latest first), then those working, then new sessions nobody has used yet.
 - **What is left for you to do**: for a finished or waiting session, a one-line
   summary of what it needs from you ("APPROVE GIT PUSH ORIGIN MAIN"), written by
   Claude Haiku from the session's last turn. Rows with nothing for you to do are

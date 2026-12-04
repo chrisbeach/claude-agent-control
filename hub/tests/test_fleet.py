@@ -113,6 +113,12 @@ def test_since_tracks_the_state():
     assert {r["name"]: r["since"] for r in again["sessions"]}["DEV-1F"] == int(NOW + 60)
 
 
+def test_an_interrupted_session_needs_input_since_it_was_stopped():
+    stopped = dict(FINISHED, interrupted=True)
+    row, = build([host("devbox", [stopped])])["sessions"]
+    assert (row["status"], row["since"]) == ("waiting", 1795047683)  # first sight: the transcript's last write
+
+
 def test_revision_ignores_the_clock_but_not_the_content():
     tracker = fleet.Tracker()
     a = fleet.revision(build([host("devbox", [FINISHED])], tracker=tracker))

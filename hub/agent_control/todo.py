@@ -38,8 +38,9 @@ SYSTEM_PROMPT = (
 WAITING_NOTE = ("The session is now stopped WAITING for the user: a permission prompt for its last tool call, "
                 "or a question it asked. Say what they must answer or approve.")
 INTERRUPTED_NOTE = ("The user INTERRUPTED this turn before it finished (or turned down the tool call it was about to make), "
-                    "and the session is now stopped waiting for their further instructions. Say what they need to tell it, "
-                    "e.g. \"Say how to go on with the migration\" or \"Give new instructions\".")
+                    "and the session is now stopped waiting for their further instructions. So something IS asked of them: "
+                    "never answer \"Nothing\". Say what they need to tell it, e.g. \"Say whether to rerun the migration\" "
+                    "or \"Give new instructions for the login page\".")
 
 
 def note_for(session):

@@ -100,7 +100,8 @@ class Tracker:
         known = self._seen.get(key)
         if known and known[0] == status:
             return known[1]
-        if known is None and status in (DONE, FAILED, STOPPED) and raw.get("activeAt"):
+        at_rest = status in (DONE, FAILED, STOPPED) or (status == WAITING and raw.get("interrupted"))
+        if known is None and at_rest and raw.get("activeAt"):
             since = int(raw["activeAt"])  # first sight of a session at rest: its transcript's last write
         elif known is None and status in (RUNNING, IDLE):
             since = int(raw.get("startedAt") or 0) // 1000  # a headless run, or a session not yet used: since it started

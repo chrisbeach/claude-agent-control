@@ -13,4 +13,5 @@ firmware/managed_components/
 firmware/dependencies.lock
 firmware/sim/build/
 firmware/sim/lvgl/
+firmware/sim/cJSON/
 firmware/sim/out/

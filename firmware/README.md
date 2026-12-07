@@ -198,6 +198,28 @@ that spacing each sit over their own count.
 `POST /screen?on=0` turns the LEDs off along with the backlight, whatever the counts
 are; `on=1` brings them back in the colours the counts then call for.
 
+## Releases
+
+A pushed tag `v*` runs `.github/workflows/release.yml`: it builds the generic image (no
+Wi-Fi, hub or key) with the same `install.sh firmware --no-flash` as CI, and
+`.github/scripts/package_release.py` makes `agent-control-<tag>-factory.bin` (bootloader,
+partition table, otadata and app in one, written at 0), `agent-control-<tag>-ota.bin`
+(the app alone, for over-the-air updates) and `SHA256SUMS`. They go to the GitHub
+Release, and the browser flasher (`docs/flash/`, ESP Web Tools) goes to GitHub Pages
+with the factory image beside it, as a page cannot fetch a release's files. Running the
+workflow by hand is a dry run: everything is built and kept as the run's artifact, and
+nothing is published.
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+Two settings in a fork, once: **Settings → Pages → Source: GitHub Actions**, and in
+**Settings → Environments → github-pages**, a deployment tag rule `v*` (that
+environment otherwise takes the default branch only, and the deploy from a tag fails).
+The factory image fills the settings partition too, so an install from the flasher
+clears a board's stored settings.
+
 ## Simulator
 
     cd sim && make png        # out/<scene>.png and out/all-states.png

@@ -298,6 +298,18 @@ log over USB: `pio device monitor`.
 
 </details>
 
+### Or flash a release from the browser
+
+Without a toolchain: open the [browser flasher](https://chrisbeach.github.io/claude-agent-control/flash/)
+in Chrome or Edge on a computer, plug the board in by USB and press Install. It writes
+the latest release's generic image, which holds no Wi-Fi, hub or key. Unplug the board
+and plug it back in: it shows SETUP, and the rest is done from a phone, as
+[setup mode](#changing-its-settings-and-setup-mode) describes. The hub still needs
+`./install.sh hub` (or the manual installation above, by hand) on the always-on
+machine, for the device key to give the board. An install from the flasher starts the
+board from scratch, settings included; later updates go over Wi-Fi with the release's
+`agent-control-<version>-ota.bin` (`firmware/tools/ota_push.py`).
+
 ### Check it, and update it over Wi-Fi from now on
 
 ```bash

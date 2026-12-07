@@ -12,6 +12,7 @@ def assistant(request, usage, sidechain=False):
 
 def test_cost_is_read_incrementally_once_per_request_and_includes_subagents(tmp_path, monkeypatch):
     monkeypatch.setattr(probe, "CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "_paths", {})
     project = tmp_path / "projects" / "-home-alice-dev"
     project.mkdir(parents=True)
     main = project / f"{SID}.jsonl"
@@ -39,6 +40,7 @@ def test_cost_is_read_incrementally_once_per_request_and_includes_subagents(tmp_
 
 def test_no_transcript_means_no_cost(tmp_path, monkeypatch):
     monkeypatch.setattr(probe, "CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "_paths", {})
     session = {"sessionId": "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"}
     probe.add_cost(session)
     assert "cost" not in session

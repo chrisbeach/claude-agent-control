@@ -52,6 +52,21 @@ jobs:
           python:3.9-slim python -m unittest -v test_board_settings
       - run: bash -n install.sh firmware/pio hub/run.sh hub/bootstrap-host.sh desktop/install.sh
 
+  probe-tests:
+    name: Probe tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.8", "3.9"]
+    steps:
+      - uses: actions/checkout@v7
+      - name: On the oldest Python another host may run the probe with (a Mac's own is 3.9)
+        run: >
+          docker run --rm -v "$PWD:/repo:ro" -w /repo/hub -e PYTHONDONTWRITEBYTECODE=1 python:${{ matrix.python }}-slim
+          sh -c 'pip install -q --disable-pip-version-check --root-user-action=ignore pytest
+          && python -m pytest -q -p no:cacheprovider tests/test_probe_*.py'
+
   hub-install:
     name: install.sh hub (systemd)
     runs-on: ubuntu-latest

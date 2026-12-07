@@ -5,9 +5,9 @@
     python3 probe.py --interval 3    a line every 3 seconds until stdout closes
 
 The session list is `claude agents --json`, the CLI's documented machine interface.
-Whether a session has been used yet, and its title, come from the Agent SDK's
-`get_session_info` when that package is importable; without it sessions are listed
-under their own names only and nothing is said about use. For a used session at rest
+Whether a session has been used yet (`used`), its title and when it last wrote
+(`activeAt`) come from its transcript, read as the Agent SDK's `get_session_info`
+reads it (see transcript_facts). For a used session at rest
 or waiting on the person, its transcript also gives its last turn (`reply`,
 `replyId`), which the hub boils down to the line of what is left to do, and
 `interrupted` when the person stopped that turn (Esc) before it finished: the CLI
@@ -15,9 +15,9 @@ lists such a session as idle, though it is waiting on them for what to do next.
 Every session also carries `cost`: what its transcript (and its subagents') records
 of the tokens it has spent, weighted by price (see TOKEN_WEIGHTS).
 
-Standard library only (plus the optional SDK), in one file: the hub runs it locally
+Standard library only, in one file, on Python 3.8 or later: the hub runs it locally
 with its own interpreter and on other hosts by piping it to `python3 -` over SSH,
-so nothing has to be installed there for the list itself.
+so nothing has to be installed there but Claude Code (a Mac's own python3 is 3.9).
 """
 import argparse
 import glob
@@ -29,6 +29,7 @@ import socket
 import subprocess
 import sys
 import time
+import unicodedata
 
 CLAUDE_TIMEOUT_SECONDS = 15
 # Where `claude` may be installed, tried in this order when it is not on PATH (a non-login SSH shell, a desktop
@@ -39,11 +40,6 @@ CLAUDE_CANDIDATES = ("~/.local/bin/claude", "~/.claude/local/claude", "/opt/home
                      "~/.npm-global/bin/claude", "/usr/bin/claude", "~/.nvm/versions/node/*/bin/claude", "~/.volta/bin/claude",
                      "~/.bun/bin/claude")
 
-try:  # optional: titles, and whether a session has been used
-    from claude_agent_sdk import get_session_info
-except Exception:  # not installed, or too old a Python for it
-    get_session_info = None
-
 TURN_CHARS = 6000    # of what the session said in its last turn, the end is kept
 PROMPT_CHARS = 600   # of the prompt that started the turn
 TOOL_CHARS = 600     # of a tool call the session is waiting to make
@@ -52,11 +48,21 @@ AT_REST = ("idle", "waiting")
 # uncached input token, so cache reads (a tenth) do not swamp the figure and output (five times) is not lost in it.
 TOKEN_WEIGHTS = {"input_tokens": 1.0, "cache_5m": 1.25, "cache_1h": 2.0, "cache_read_input_tokens": 0.1, "output_tokens": 5.0}
 CONFIG_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+_paths = {}          # sessionId -> its transcript's path, looked for again only once that file is gone
+_facts = {}          # sessionId -> ((path, mtime, size), (title, activeAt) or None): read again only once the transcript changes
 _costs = {}          # sessionId -> SessionCost: transcripts are read once, then only what has been added
 _turns = {}          # sessionId -> ((activeAt, status), (reply, replyId, interrupted)): a transcript is read again only once it changes
 # The text of the user message the CLI writes when the person stops a turn: "[Request interrupted by user]", or
 # "... for tool use]" when they turned down a tool call.
 INTERRUPTED_MARK = "[Request interrupted by user"
+# What transcript_facts reads of a transcript: this much of its start and of its end, as the Agent SDK does.
+LITE_BYTES = 65536
+# User messages that are not a prompt the person wrote (the SDK's list): command output, hook and IDE context, the
+# interruption marker. A slash command is not one either, though its name stands in when nothing else was asked.
+NOT_A_PROMPT = re.compile(r"^(?:<local-command-stdout>|<session-start-hook>|<tick>|<goal>|\[Request interrupted by user[^\]]*\]|"
+                          r"\s*<ide_opened_file>[\s\S]*</ide_opened_file>\s*$|\s*<ide_selection>[\s\S]*</ide_selection>\s*$)")
+COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>")
+PROMPT_TITLE_CHARS = 200
 
 
 def find_claude():
@@ -85,24 +91,135 @@ def list_sessions(claude):
     return sessions
 
 
+def _json_strings(text, key):
+    """Each string value of `key` in `text`, found without parsing JSON, so that a line cut off by the start or end
+    of what was read still gives up its fields. In the SDK's order: every "key":"value", then every "key": "value"."""
+    for pattern in ('"%s":"' % key, '"%s": "' % key):
+        at = text.find(pattern)
+        while at >= 0:
+            start = end = at + len(pattern)
+            while end < len(text) and text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            if end >= len(text):  # cut off before its closing quote
+                break
+            raw = text[start:end]
+            try:
+                yield json.loads('"' + raw + '"') if "\\" in raw else raw
+            except ValueError:
+                yield raw
+            at = text.find(pattern, end + 1)
+
+
+def _last_string(text, key):
+    value = None
+    for value in _json_strings(text, key):
+        pass
+    return value
+
+
+def first_prompt(head):
+    """The first prompt the person wrote, on one line, cut to PROMPT_TITLE_CHARS; failing that the name of the first
+    slash command run; failing that "". Only whole lines of `head` are looked at."""
+    command = ""
+    for line in head.split("\n"):  # "\n" alone: a JSON string may hold a raw U+2028, which splitlines() would cut at
+        if ('"type":"user"' not in line and '"type": "user"' not in line) or '"tool_result"' in line \
+                or any(mark in line for mark in ('"isMeta":true', '"isMeta": true', '"isCompactSummary":true', '"isCompactSummary": true')):
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        message = entry.get("message") if isinstance(entry, dict) and entry.get("type") == "user" else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            texts = [content]
+        else:
+            texts = [b["text"] for b in content or [] if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)] \
+                if isinstance(content, list) else []
+        for text in texts:
+            text = text.replace("\n", " ").strip()
+            named = COMMAND_NAME.search(text)
+            if named:
+                command = command or named.group(1)
+            elif text and not NOT_A_PROMPT.match(text):
+                return text if len(text) <= PROMPT_TITLE_CHARS else text[:PROMPT_TITLE_CHARS].rstrip() + "\u2026"
+    return command
+
+
+def transcript_facts(path):
+    """(title, activeAt) of a transcript, or None for one that is empty, a subagent's (its first line marks it a
+    sidechain) or holds nothing a session can be called by: what the Agent SDK's get_session_info gives as None,
+    and with the title it gives as `summary`. Only the first and last LITE_BYTES are read, so a long transcript
+    costs no more than a short one. The title is the newest of: the one the person set (/rename), the one the CLI
+    generated, then the last prompt or summary recorded near the end, then the first prompt (see first_prompt).
+    activeAt is the epoch second of the transcript's last write."""
+    with open(path, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        head = tail = fh.read(LITE_BYTES)
+        if st.st_size > LITE_BYTES:
+            fh.seek(st.st_size - LITE_BYTES)
+            tail = fh.read(LITE_BYTES)
+    if not head:
+        return None
+    head, tail = head.decode("utf-8", "replace"), tail.decode("utf-8", "replace")
+    first_line = head.split("\n", 1)[0]
+    if '"isSidechain":true' in first_line or '"isSidechain": true' in first_line:
+        return None
+    title = (_last_string(tail, "customTitle") or _last_string(head, "customTitle") or _last_string(tail, "aiTitle")
+             or _last_string(head, "aiTitle") or _last_string(tail, "lastPrompt") or _last_string(tail, "summary")
+             or first_prompt(head))
+    return (title, int(st.st_mtime)) if title else None
+
+
+def project_dir_name(cwd):
+    """The directory under projects/ where the CLI files a session started in `cwd`: its real path with every
+    character but a letter or digit made a dash. None for a path over 200 characters, whose name the CLI ends with
+    a hash of its own (find_transcript looks through every project directory for those)."""
+    try:
+        cwd = os.path.realpath(cwd)
+    except ValueError:  # a NUL in it
+        return None
+    name = re.sub(r"[^a-zA-Z0-9]", "-", unicodedata.normalize("NFC", cwd))
+    return name if len(name) <= 200 else None
+
+
+def find_transcript(session_id, cwd=None):
+    """The path of a session's transcript, or None. Under the project directory of the session's own `cwd` first, as
+    the SDK looks; else wherever the last call found it; else in any project directory (a session resumed from
+    elsewhere, a path too long for a directory name), which is looked through only while it cannot be found."""
+    path = _paths.get(session_id)
+    own = project_dir_name(cwd) if cwd else None
+    if own:
+        candidate = os.path.join(CONFIG_DIR, "projects", own, session_id + ".jsonl")
+        if os.path.isfile(candidate):
+            path = candidate
+    if not path or not os.path.isfile(path):
+        found = glob.glob(os.path.join(glob.escape(CONFIG_DIR), "projects", "*", glob.escape(session_id) + ".jsonl"))
+        path = found[0] if found else None
+    if path:
+        _paths[session_id] = path
+    return path
+
+
 def add_transcript_facts(session):
-    """Adds what the SDK reads from the session's transcript: `used` (there is one: something has been asked of
-    the session; a new session has none until its first prompt), and for a used session `title` and `activeAt`
-    (epoch seconds of the transcript's last write). Where the SDK cannot be asked, nothing is added."""
-    if get_session_info is None or not session.get("sessionId"):
+    """Adds `used` (the session has a transcript with something in it to call it by: a new session has none until
+    its first prompt), and for a used session `title` and `activeAt` (see transcript_facts)."""
+    sid = session.get("sessionId")
+    if not sid:
         return
-    try:  # under the session's directory first; then wherever it is, should that directory not be its project's
-        info = get_session_info(session["sessionId"], directory=session.get("cwd")) or get_session_info(session["sessionId"])
-    except Exception:
-        return
-    session["used"] = info is not None
-    if info is None:
-        return
-    title = info.custom_title or info.summary or info.first_prompt
-    if title:
-        session["title"] = title
-    if info.last_modified:
-        session["activeAt"] = int(info.last_modified) // 1000
+    path, stamp, facts = find_transcript(sid, session.get("cwd")), None, None
+    if path:
+        try:
+            st = os.stat(path)
+            stamp = (path, st.st_mtime_ns, st.st_size)
+            known = _facts.get(sid)
+            facts = known[1] if known and known[0] == stamp else transcript_facts(path)
+        except OSError:
+            stamp = facts = None
+    _facts[sid] = (stamp, facts)
+    session["used"] = facts is not None
+    if facts:
+        session["title"], session["activeAt"] = facts
 
 
 def request_cost(usage):
@@ -112,12 +229,6 @@ def request_cost(usage):
     counts = {"input_tokens": usage.get("input_tokens") or 0, "cache_5m": max(0, written - hour), "cache_1h": hour,
               "cache_read_input_tokens": usage.get("cache_read_input_tokens") or 0, "output_tokens": usage.get("output_tokens") or 0}
     return sum(TOKEN_WEIGHTS[k] * v for k, v in counts.items())
-
-
-def find_transcript(session_id):
-    """The path of a session's transcript, or None."""
-    found = glob.glob(os.path.join(glob.escape(CONFIG_DIR), "projects", "*", glob.escape(session_id) + ".jsonl"))
-    return found[0] if found else None
 
 
 class SessionCost:
@@ -274,7 +385,7 @@ def add_last_turn(session):
     sid, mark = session["sessionId"], (session.get("activeAt"), session.get("status"))
     known = _turns.get(sid)
     if known is None or known[0] != mark:
-        path = find_transcript(sid)
+        path = find_transcript(sid, session.get("cwd"))
         try:
             turn = last_turn(read_transcript(path)) if path else None
         except OSError:
@@ -288,7 +399,7 @@ def add_last_turn(session):
 
 def snapshot():
     out = {"host": socket.gethostname().split(".")[0], "at": int(time.time()), "home": os.path.expanduser("~"),
-           "titles": get_session_info is not None, "sessions": [], "error": None}
+           "titles": True, "sessions": [], "error": None}
     claude = find_claude()
     if not claude:
         out["error"] = "claude CLI not found"
@@ -303,7 +414,7 @@ def snapshot():
         add_last_turn(session)
         add_cost(session)
     live = {s.get("sessionId") for s in out["sessions"]}
-    for cache in (_turns, _costs):
+    for cache in (_paths, _facts, _turns, _costs):
         for sid in [k for k in cache if k not in live]:
             del cache[sid]
     return out

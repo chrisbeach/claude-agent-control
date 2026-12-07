@@ -49,6 +49,8 @@ so they are what the panel shows; the white circle marks where the finger touche
   summary of what it needs from you ("APPROVE GIT PUSH ORIGIN MAIN"), written by
   Claude Haiku from the session's last turn. Rows with nothing for you to do are
   dimmed.
+- Titles are shown in plain ASCII capitals, as the display's font is Latin only: a
+  title in another script shows as the session's name, or UNTITLED.
 - **Counts** of sessions needing input, working and done (a count at zero is dimmed,
   so the ones that matter stand out); a block per machine with its count (OFF when
   unreachable); optional ring gauges for the Claude plan's usage (WEEK, FABLE, 5H).
@@ -62,7 +64,7 @@ so they are what the panel shows; the white circle marks where the finger touche
 ![The display long-polls the hub for sessions and sends taps back; the hub runs a probe on each machine, as a child process on its own and over SSH on the others, and runs a tap's command on the session's machine (agent-control-window on a GNOME desktop)](docs/how-it-works.svg)
 
 - **`hub/`** (Python): runs a small probe on each machine every 3 seconds: locally
-  for its own machine, over SSH for the others (the probe script is piped to
+  for its own machine, over SSH for the others (the probe script is piped to their
   `python3`, nothing is installed there). It merges the results and serves them to the
   display, holding each request until something changes. See [hub/README.md](hub/README.md).
 - **`firmware/`** (C, ESP-IDF + LVGL, built with PlatformIO): draws the screen, sends
@@ -82,13 +84,14 @@ Anthropic directly.
 - A **[Waveshare ESP32-S3-Touch-LCD-7](https://link.amazon/B098TS2q7)** (800×480; the
   plain "7" model, whose pins this firmware uses) and a USB-C data cable.
 - A **2.4 GHz Wi-Fi network** (the ESP32-S3 has no 5 GHz radio).
-- A Linux machine that is on whenever you want the display working, to run the hub.
+- A Linux machine that is on whenever you want the display working, to run the hub
+  (a Mac will do, with the caveats in [hub/README.md](hub/README.md#install-and-run)).
   It needs Python 3.10+ and the Claude Code CLI, and SSH access (key-based, no
   prompt) to each other machine you want shown.
 - **Claude Code** on every machine you want shown, recent enough to have
   `claude agents --json` (run it: it should print a JSON array). Each of the other
-  machines also needs a `python3` for the hub's probe, which need not be 3.10 (the
-  probe has been run on Python 3.9). A Mac can be one of them: its sessions are shown
+  machines also needs a `python3` at 3.8 or later for the hub's probe (a Mac's own
+  3.9 will do), and nothing else. A Mac can be one of them: its sessions are shown
   like any other machine's, but nothing in this repository raises a window or opens a
   session on macOS (see [hub/README.md](hub/README.md#install-and-run)).
 - A computer to build and flash the firmware from, over USB: Linux or macOS, with
@@ -110,8 +113,9 @@ password, the time zone) and does the rest:
 
 1. **The hub**: its Python packages in `hub/.venv`, a device key (the secret the hub
    and the display share), `hub/.env`, a check that `ssh` reaches each other machine
-   and the Claude Agent SDK for them, and a systemd user service that keeps the hub
-   running. It ends by listing each machine and the sessions the hub sees there.
+   and finds a `python3` at 3.8 or later there, and a systemd user service (on a Mac,
+   a LaunchAgent) that keeps the hub running. It ends by listing each machine and the
+   sessions the hub sees there.
 2. **The firmware**: PlatformIO, `firmware/secrets.ini` from your answers, the build
    (the first one downloads about 2 GB of ESP-IDF and compilers and takes several
    minutes), and the flash over USB. When it has flashed, **unplug the board and plug
@@ -147,11 +151,15 @@ Things to know about it:
 - **Wi-Fi names and passwords** can have any character in them. What the board could
   not use (a password of under 8 characters, a hub address that is not one) is turned
   down with the reason, by the script and again by every build.
-- **No systemd user session** (macOS, a container, WSL without systemd): the hub is
-  set up but not started; the script prints the command to run, to keep running in
-  whatever way suits the machine.
-- **On a Mac** it offers the firmware only, unless you ask for the hub: the hub is
-  untested there.
+- **No systemd user session** (a container, WSL without systemd): the hub is set up
+  but not started; the script prints the command to run, to keep running in whatever
+  way suits the machine.
+- **On a Mac** it offers the firmware only, unless you ask for the hub
+  (`./install.sh hub`). The hub is then a LaunchAgent, which runs only while someone
+  is logged in at the Mac (turn on automatic login for a hub that is always on), and
+  logs to `~/Library/Logs/agent-control/hub.log`. Keep the checkout out of
+  `~/Documents`, `~/Desktop` and `~/Downloads`, which macOS's privacy protection may
+  stop it reading.
 - **Unattended**: `--yes` takes the default answer to every yes/no question, and each
   answer can be given in the environment (`AC_HOSTS`, `AC_WIFI_SSID`,
   `AC_WIFI_PASSWORD` and the rest: `./install.sh --help` lists them).
@@ -165,10 +173,11 @@ machine whose only Python is 3.9.
 
 A GitHub Action ([ci.yml](.github/workflows/ci.yml)) does it all again, from nothing,
 on every push and every Monday, so that a change upstream (PlatformIO, the ESP32
-platform, a distribution's Python) is caught there: the hub's tests, the hub half on
-Ubuntu with the hub started by systemd, and the firmware half up to the finished
-build on Ubuntu (x86-64 and ARM), macOS, Debian, Fedora and Arch. The badge at the
-top of this page is its latest result.
+platform, a distribution's Python) is caught there: the hub's tests, the probe's on
+Python 3.8 and 3.9, the desktop helper's, the hub half on Ubuntu started by systemd
+and on macOS started by launchd, the firmware half up to the finished build on
+Ubuntu (x86-64 and ARM), macOS, Debian, Fedora and Arch, and the simulator's tests
+and screenshots. The badge at the top of this page is its latest result.
 
 <details>
 <summary><strong>Manual installation</strong>: the same steps, by hand</summary>
@@ -194,7 +203,11 @@ cp .env.example .env
 Edit `.env`: set `AGENT_CONTROL_HOSTS` to the machines to show, in the order you want
 their blocks on the screen, e.g. `AGENT_CONTROL_HOSTS=devbox,laptop` (the hub's own
 machine is read directly; for each of the others, `ssh <name> true` must work without
-a prompt). The other settings (the **+** button, tap-to-raise, usage gauges) can wait.
+a prompt, and `ssh <name> python3 -V` must say 3.8 or later). To show a machine under
+another label than its ssh name, write `LABEL=target`:
+`AGENT_CONTROL_HOSTS=DEVBOX=local,LAPTOP=me@laptop.lan`. The other settings (the **+**
+button, tap-to-raise, usage gauges) can wait. A setting the hub cannot use stops it
+with `agent-control cannot start: <reason>`.
 
 ```bash
 ./run.sh
@@ -208,15 +221,9 @@ curl -s -H "Authorization: Bearer $(cat ~/.config/agent-control/device_key)" loc
 ```
 
 To keep it running, install the systemd user unit in `hub/examples/agent-control.service`
-(instructions are in the file). If the machine has a firewall, open TCP port 8767 to
+(on a Mac, the LaunchAgent in `hub/examples/io.github.chrisbeach.agent-control.plist`;
+instructions are in each file). If the machine has a firewall, open TCP port 8767 to
 the display.
-
-Optional, for each other machine: `./bootstrap-host.sh laptop` gives its probe the
-Claude Agent SDK, so its sessions show titles, to-do lines and the done/idle
-distinction rather than just their names. It needs a Python 3.10 or later on that
-machine, which need not be its default `python3` (a Mac's own is 3.9; Homebrew's will
-do): [hub/README.md](hub/README.md#titles-on-other-machines) says where the script
-looks. Restart the hub afterwards.
 
 #### 2. Install PlatformIO
 
@@ -299,11 +306,12 @@ flashed over USB with a working one.
 |---|---|
 | Black screen, backlight on, after a USB flash | ROM download mode: unplug and replug the board. |
 | JOINING WI-FI, for ever | Wrong SSID or password, or a 5 GHz-only network. |
-| CONTACTING THE HUB, then NO LINK TO THE HUB | `hub_url` is wrong, the hub is not running, or a firewall blocks port 8767. |
+| CONTACTING THE HUB, then NO LINK TO THE HUB | `hub_url` is wrong, the hub is not running, or a firewall blocks port 8767. A setting it cannot use stops the hub: its log says `agent-control cannot start: <reason>`. |
 | HUB ERROR: WRONG DEVICE KEY | `device_key` does not match the hub's key file. |
 | Nothing: it is dark, and a touch does not wake it | If the board still answers `curl -s http://agent-display.local/status`, it may have been switched off with `/screen?on=0` (`GET /screen` then says `off`, and `/status` says `"backlight": false`): `POST /screen?on=1`, or a restart, switches it back on. See [Optional extras](#optional-extras). |
-| A machine's block says OFF | The hub cannot run `ssh <name>` non-interactively, or `claude` is not found there: see `curl localhost:8767/healthz` on the hub. |
+| A machine's block says OFF | The hub cannot run `ssh <name>` non-interactively, its `python3` is older than 3.8, or `claude` is not found there: see `curl localhost:8767/healthz` on the hub. |
 | Tapping a row says WINDOW SWITCHING IS NOT SET UP ON THE HUB | Expected until you set `AGENT_CONTROL_FOCUS_COMMAND`: for a GNOME desktop, see [desktop/README.md](desktop/README.md) (its own table covers the messages after that); otherwise see [Optional extras](#optional-extras). |
+| Tapping a row says WINDOW SWITCHING IS NOT SET UP FOR \<HOST> | That machine's `AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` is set empty. |
 
 ## Optional extras
 
@@ -311,11 +319,11 @@ All but the last two are hub settings in `hub/.env` (restart the hub after chang
 them); details in [hub/README.md](hub/README.md).
 
 - **+ opens a new session**: set `AGENT_CONTROL_NEW_SESSION_HOST` and
-  `AGENT_CONTROL_NEW_SESSION_LAUNCHER` to a machine with a Linux desktop and a
-  `.desktop` launcher there that opens a terminal running `claude`. On a GNOME
-  desktop, `desktop/install.sh` writes one, `agent-control-new`, whose terminal is
-  raised and marked as it opens; elsewhere, `hub/examples/claude-terminal.desktop` is
-  a starting point.
+  `AGENT_CONTROL_NEW_SESSION_LAUNCHER` to a machine with a Linux desktop (and a
+  systemd user manager) and a `.desktop` launcher there that opens a terminal running
+  `claude`. On a GNOME desktop, `desktop/install.sh` writes one, `agent-control-new`,
+  whose terminal is raised and marked as it opens; elsewhere,
+  `hub/examples/claude-terminal.desktop` is a starting point.
 - **Tap raises the window**: set `AGENT_CONTROL_FOCUS_COMMAND` to a command that
   brings a session's terminal to the front, given its session id or process id (and
   the row's state and title, if it uses them). On a GNOME desktop (Wayland or X11),
@@ -323,6 +331,7 @@ them); details in [hub/README.md](hub/README.md).
   of the session's state, with its title: see [desktop/README.md](desktop/README.md).
   On other desktops the command is yours to write (on X11, say, with `wmctrl` or
   `xdotool`; under tmux, `tmux switch-client`).
+  `AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` gives one machine a command of its own.
 
   ![Three Claude Code terminals on a GNOME desktop. Each tap on the display brings one to the front: two rings pulse out from it, then an outline and a tab with the session's title stay, green for done, amber for needs input, pale blue for working](docs/screenshots/desktop.gif)
 
@@ -352,10 +361,12 @@ them); details in [hub/README.md](hub/README.md).
 The hub's API and the board's update, screenshot, tap, screen and LED pages are
 protected by the device key, sent as a bearer token over **plain HTTP**: keep both on
 a network you trust. Anyone with the key can see your session titles, raise windows
-and open sessions on your desktop, and flash the board. Besides SSH to the machines
-you list, the hub only runs `claude agents --json`, the Agent SDK's transcript
-readers, `claude -p` for the to-do lines, your configured focus command and the
-launcher; session ids and process ids are validated before they reach a shell.
+and open sessions on your desktop, and flash the board. The hub's `/healthz` and
+`/metrics` (machine names, session counts, probe errors) are open unless
+`AGENT_CONTROL_PROTECT_STATUS=1`. Besides SSH to the machines you list, the hub only
+runs `claude agents --json`, reads the sessions' transcripts, runs `claude -p` for the
+to-do lines, your configured focus command and the launcher; session ids and process
+ids are validated before they reach a shell.
 
 ## Licence
 

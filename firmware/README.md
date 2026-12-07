@@ -92,8 +92,8 @@ The board runs a small HTTP server on port 80, announced over mDNS as
 | | |
 |---|---|
 | `GET /status` | Running build (git describe, date, ELF sha), slot, OTA state, IP, uptime, free heap and free internal RAM, LVGL's heap (see [Hardware notes](#hardware-notes)), whether the backlight is lit right now (`"backlight"`), touch state. |
-| `POST /ota` | Body = `firmware.bin`: written to the other slot, then the board reboots into it. |
-| `GET /screenshot` | The screen as LVGL draws it, raw RGB565, 800×480. `python3 sim/render.py --raw shot.raw shot.png` makes a PNG. |
+| `POST /ota` | Body = `firmware.bin`: written to the other slot, then the board reboots into it. An image built from another project is refused before anything is written: 400, `{"error":"image is project \"X\", this board runs \"agent-display\""}`. |
+| `GET /screenshot` | The screen as LVGL draws it, raw RGB565 at the screen's size, which the `X-Screen-Size: WxH` header gives (800×480 here). `python3 sim/render.py --raw shot.raw shot.png` makes a PNG; for another size, with `SIM_SIZE=WxH` before it. |
 | `POST /tap?row=N`, `POST /tap?new=1` | What a finger on row N, or on the "+", does. These are real taps: a window comes forward, a session opens. |
 | `POST /leds?c=RRGGBB[,RRGGBB,RRGGBB][&p=100]` | Sets the optional LEDs (left first; `p` = which pulse) until the next answer from the hub. A test: the colours show as sent, not at the per-state levels the fleet's lights use (see [Optional status LEDs](#optional-status-leds)). |
 | `POST /screen?on=0`, `POST /screen?on=1` | Switches the panel off, or back on. Off: the backlight and the optional LEDs are dark whatever the sessions do, and a touch on the glass does nothing. On: the backlight goes back to its usual rule, lit for a minute first, as after a touch. Answers `on` or `off`; `GET /screen` only says which. |
@@ -146,42 +146,81 @@ are; `on=1` brings them back in the colours the counts then call for.
 
     cd sim && make png        # out/<scene>.png and out/all-states.png
     cd sim && make gif        # out/<demo>.gif: the README's animations
+    cd sim && make test       # the shared code's tests, and lv_conf.h checked
+    cd sim && make check-png  # the screenshots' pixels against golden.sha256
 
-A headless desktop build of the same `shared/ui.c` and `shared/fleet.c`, drawn by
-LVGL into a frame buffer: the screenshots are the real screen, not a mock-up. It
-clones LVGL at the version the firmware pins and compiles cJSON from the ESP-IDF
-package PlatformIO installed, `../install.sh`'s or else your own in `~/.platformio`
-(override `CJSON_DIR` if yours is elsewhere); it needs
-gcc, make and Pillow. Fixtures in `sim/fixtures/` are hub answers; scenes are listed
-in `sim/render.py`. `build/sim <fixture> none out.raw` also prints whether that fleet
-would hold the backlight on. The demos for `make gif`, also in `render.py`, are steps
-played through a simulated touch screen (`wait:MS`, `tap:row:N`, `tap:host:NAME`,
-`tap:plus`, and the hub's answers `raised`, `refused`, `opened`; see `sim_main.c`), so
-a tap reaches the UI as a press and release, as on the board; a circle is drawn where
-the finger touched. The clock is shown in UTC; `TZ=... make png` for another
-zone. After editing a header, `make clean`.
+A headless desktop build of the same `shared/ui.c`, `shared/ui_rules.c` and
+`shared/fleet.c`, drawn by LVGL into a frame buffer: the screenshots are the real
+screen, not a mock-up. It clones LVGL at the version `src/idf_component.yml` pins
+and cJSON at the release the firmware's ESP-IDF carries (1.7.19), so PlatformIO is
+not needed to build it; it needs git, gcc, make and Pillow. A clone left from an
+older pin is refused: delete it and make again.
+
+- `make test` checks `lv_conf.h` against `sdkconfig.defaults` (`make check-lv-conf`
+  alone), then runs `test_shared.c`, the C tests of `fleet.c` and `ui_rules.c`, under
+  the sanitizers, on fleets written by the hub's own `fleet.py`.
+- `make check-png` draws every scene at 800×480 in UTC and compares each one's pixels
+  with `golden.sha256`; after a change that is meant to show, `make golden` writes it
+  again.
+
+Fixtures in `sim/fixtures/` are hub answers; scenes are listed in `sim/render.py`.
+`build/sim 800x480 <fixture> none out.raw` also prints whether that fleet would hold
+the backlight on. `SIM_SIZE=WxH make png` draws the screen at another size. The demos
+for `make gif`, also in `render.py`, are steps played through a simulated touch
+screen (`wait:MS`, `tap:row:N`, `tap:host:NAME`, `tap:plus`, and the hub's answers
+`raised`, `refused`, `opened`; see `sim_main.c`), so a tap reaches the UI as a press
+and release, as on the board; a circle is drawn where the finger touched. The clock
+is shown in UTC; `TZ=... make png` for another zone. After editing a header,
+`make clean`.
 
 ## Layout
 
 - `src/`: the ESP-IDF application. `board.c` (RGB panel, CH422G expander, GT911
-  touch, LVGL port), `lv_mem_psram.c` (LVGL's heap, in PSRAM), `wifi.c` (no modem
-  sleep: the radio stays awake, so a tap's answer does not wait for the access point's
-  next beacon), `fetch.c` (HTTP with the bearer key, a kept-alive long-poll session),
-  `ota.c` (status and update server, rollback), `leds.c`, `main.c` (fetch loop, tap
-  requests, backlight, `/screenshot`, `/tap` and `/screen`).
+  touch, LVGL port), `boards/` (each board's pins and timings, see
+  [Porting to another board](#porting-to-another-board)), `lv_mem_psram.c` (LVGL's
+  heap, in PSRAM), `wifi.c` (no modem sleep: the radio stays awake, so a tap's answer
+  does not wait for the access point's next beacon; after a drop it rejoins in 1 s,
+  doubling to 30 s, back to 1 s once it has an address), `fetch.c` (HTTP with the
+  bearer key, a kept-alive long-poll session), `device_http.c` (the board's HTTP
+  server, mDNS, the bearer check), `pages.c` (`/status`, `/screenshot`, `/tap` and
+  `/screen`), `ota.c` (`/ota`, rollback), `leds.c` (the LEDs and `/leds`), `main.c`
+  (fetch loop, tap requests, backlight).
 - `shared/`: compiled by both the firmware and the simulator. `fleet.c` (JSON to
-  `ac_model_t`), `ui.c` (the LVGL screen), the embedded Antonio Bold TTF.
-- `sim/`: the desktop renderer.
+  `ac_model_t`), `ui.c` (the LVGL screen, laid out for the display's size as read at
+  run time), `ui_rules.c` (what the screen decides without LVGL: dimmed rows, a row's
+  second line, elapsed times, what keeps the backlight on), the embedded Antonio Bold
+  TTF.
+- `sim/`: the desktop renderer and its tests.
 - `tools/board_settings.py`, `settings_header.py`: `secrets.ini`, checked and made
   into the header the firmware is built with (`python3 -m unittest test_board_settings`
   in `tools/` tests it).
 - `tools/ota_push.py`, `ota_target.py`: the `pio run -t ota` upload.
 - `pio`: runs the PlatformIO that `../install.sh` set up.
 
+## Porting to another board
+
+`src/boards/board_profile.h` holds what `board.c` needs to know of a board, and its
+comment lists the steps. In short, for another RGB-panel ESP32-S3 board:
+
+- a header in `src/boards/` (as `waveshare_esp32s3_touch_lcd_7.h`), an `#if` branch
+  for it in `board_profile.h`, and an env in `platformio.ini` whose `build_flags` sets
+  its `-DAC_BOARD_<NAME>`;
+- the panel's resolution, timings, pixel clock and pins from the maker's own demo or
+  schematic for that board, never from a neighbouring model's: a wrong pin or timing
+  shows as a dark, shifted or torn screen, not as an error;
+- a touch controller other than the GT911 needs a case in `board.c`'s `touch_init`;
+  a board without a CH422G expander needs `board_backlight()` and `touch_reset()`
+  taught how its backlight and touch reset are wired;
+- `LIGHT_PITCH` in `shared/ui.c` measured again for the LEDs, as another panel has
+  another pixel pitch.
+
+The rest of the layout follows the display's size: check it in the simulator first,
+for example `SIM_SIZE=1024x600 make png`.
+
 ## Hardware notes
 
-Pins, timings and expander writes follow Waveshare's own ESP-IDF demo for this board
-(`08_lvgl_Porting`): RGB565 over a 16-bit bus at 16 MHz, sync widths 4 and porches 8,
+Pins, timings and expander writes (`src/boards/waveshare_esp32s3_touch_lcd_7.h`)
+follow Waveshare's own ESP-IDF demo for this board (`08_lvgl_Porting`): RGB565 over a 16-bit bus at 16 MHz, sync widths 4 and porches 8,
 pixel clock active-low; I2C on GPIO 8/9 shared by the GT911 (0x5D) and the CH422G
 (mode register at 0x24, outputs at 0x38); EXIO1 = touch reset, EXIO2 = backlight,
 EXIO3 = LCD reset. The backlight is on/off only (no dimming). LVGL draws in direct

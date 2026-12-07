@@ -36,7 +36,7 @@ def test_a_label_can_name_where_its_sessions_run():
 @pytest.mark.parametrize("hosts, complaint", [
     (",".join(f"h{i}" for i in range(7)), "1 to 6"),
     (" , ", "1 to 6"),
-    ("laptop,LAPTOP=x,laptop", "twice"),
+    ("laptop,BUILDBOX=x,laptop", "twice"),
     ("LAPTOP=-oProxyCommand=touch", "ssh destination"),
     ("LAPTOP=a b", "ssh destination"),
     ("LAPTOP=", "ssh destination"),
@@ -108,3 +108,23 @@ def test_settings_made_directly_are_checked_too():
     with pytest.raises(SettingsError, match="ssh destination"):
         Settings(device_key=KEY, hosts=(("devbox", "-x"),))
     assert config.MAX_HOSTS == 6
+
+
+def test_a_host_can_have_a_focus_command_of_its_own_or_none():
+    s = settings(HOSTS="devbox,MY-MAC=mac.lan,buildbox", FOCUS_COMMAND="raise {pid}", FOCUS_COMMAND_MY_MAC="mac-raise {pid}",
+                 FOCUS_COMMAND_BUILDBOX="")
+    assert s.focus_commands == {"MY-MAC": "mac-raise {pid}", "buildbox": ""}
+    assert [s.focus_command_for(label) for label, _ in s.hosts] == ["raise {pid}", "mac-raise {pid}", ""]
+    assert config.focus_variable("my laptop.2") == "AGENT_CONTROL_FOCUS_COMMAND_MY_LAPTOP_2"
+
+
+def test_a_focus_command_for_a_host_not_shown_is_warned_about(caplog):
+    with caplog.at_level(logging.WARNING, logger="agent_control"):
+        settings(HOSTS="devbox,laptop", FOCUS_COMMAND_LAPTOP="x", FOCUS_COMMAND_LAPTOPP="y")
+    assert [r.getMessage() for r in caplog.records] == [
+        "AGENT_CONTROL_FOCUS_COMMAND_LAPTOPP is not a setting of the hub and is ignored (did you mean AGENT_CONTROL_FOCUS_COMMAND_LAPTOP?)"]
+
+
+def test_two_labels_that_share_a_focus_variable_stop_the_hub():
+    with pytest.raises(SettingsError, match="FOCUS_COMMAND_<LABEL>"):
+        settings(HOSTS="my-mac=a,my.mac=b")

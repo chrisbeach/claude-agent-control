@@ -181,6 +181,21 @@ def test_focus_says_when_it_is_not_set_up_the_command_is_missing_or_the_session_
     assert focus(command, headers={}).status_code == 401
 
 
+def test_a_host_can_have_its_own_focus_command_or_none(tmp_path):
+    def tap(**focus_commands):
+        async def scenario(hub, client):
+            hub.ingest(hub.hosts[0], SWITCHABLE)
+            return (await client.post("/api/focus", params={"key": "devbox:11"}, headers=AUTH)).json()
+        return run(scenario, focus_command=fake_focus(tmp_path, "exit 1\n"), focus_commands=focus_commands)
+    own = tmp_path / "own"
+    own.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/called"\n')
+    own.chmod(0o755)
+    assert tap(devbox=f"{own} {{pid}}") == {"ok": True, "message": "WINDOW RAISED ON DEVBOX"}
+    assert (tmp_path / "called").read_text().split() == ["11"]
+    assert tap(devbox="") == {"ok": False, "message": "WINDOW SWITCHING IS NOT SET UP FOR DEVBOX"}
+    assert tap(buildbox="") == {"ok": False, "message": "COULD NOT RAISE THE WINDOW ON DEVBOX"}  # the default, for devbox
+
+
 def test_only_a_session_id_and_a_pid_reach_the_shell(tmp_path):
     command = fake_focus(tmp_path, f'echo "$@" > "{tmp_path}/called"\n')
     hostile = dict(REPORT, sessions=[dict(REPORT["sessions"][0], sessionId="x; touch /tmp/owned")])

@@ -44,9 +44,10 @@ RESTART_MIN_SECONDS, RESTART_MAX_SECONDS = 2, 30
 # The probe's interpreter on another host: a venv holding the Agent SDK (titles) when bootstrap-host.sh made one.
 REMOTE_COMMAND = 'p="$HOME/.local/share/agent-control/venv/bin/python"; [ -x "$p" ] || p=python3; exec "$p" -u - --interval {interval}'
 # A tap on the display raises the session's terminal window on its own desktop, by running the configured focus
-# command (AGENT_CONTROL_FOCUS_COMMAND) on the session's host with {id} (the session id), {pid} (its process),
-# {state} (its row's state, e.g. done) and {title} (its row's title, shell-quoted) filled in. How a window can be
-# raised depends on the desktop, so the hub ships no command of its own.
+# command (the host's own AGENT_CONTROL_FOCUS_COMMAND_<LABEL>, else AGENT_CONTROL_FOCUS_COMMAND) on the session's
+# host with {id} (the session id), {pid} (its process), {state} (its row's state, e.g. done) and {title} (its row's
+# title, shell-quoted) filled in. How a window can be raised depends on the desktop, so the hub ships no command of
+# its own.
 SESSION_ID = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 # In one pass: a title that itself reads "{id}" is not filled in again.
 FOCUS_FIELDS = re.compile(r"\{(id|pid|state|title)\}")
@@ -193,9 +194,11 @@ class Hub:
         if found is None:
             return {"ok": False, "message": "THAT SESSION HAS ENDED"}
         host, raw = found
-        if not self.settings.focus_command:
-            return {"ok": False, "message": "WINDOW SWITCHING IS NOT SET UP ON THE HUB"}
         where = fleet.display_text(host.name, fleet.HOST_CHARS)
+        template = self.settings.focus_command_for(host.name)
+        if not template:
+            own = host.name in self.settings.focus_commands  # switched off for this host alone
+            return {"ok": False, "message": f"WINDOW SWITCHING IS NOT SET UP FOR {where}" if own else "WINDOW SWITCHING IS NOT SET UP ON THE HUB"}
         session_id = str(raw.get("sessionId") or "").lower()
         pid = raw.get("pid")
         if not SESSION_ID.match(session_id) or not (isinstance(pid, int) and pid > 0):  # both go into a shell command
@@ -204,7 +207,7 @@ class Hub:
         if state is None:  # not shown on the display, so not a row anyone tapped
             return {"ok": False, "message": "THAT SESSION HAS ENDED"}
         fields = {"id": session_id, "pid": str(pid), "state": state, "title": shlex.quote(fleet.row_title(raw))}
-        command = FOCUS_FIELDS.sub(lambda m: fields[m.group(1)], self.settings.focus_command)  # not format(): shells use braces
+        command = FOCUS_FIELDS.sub(lambda m: fields[m.group(1)], template)  # not format(): shells use braces
         status, err = await self.remote.run(host.target, command)
         if status == 0:
             return {"ok": True, "message": f"WINDOW RAISED ON {where}"}

@@ -47,6 +47,7 @@ class Settings:
     new_session_host: tuple = None       # (label, target) whose desktop the display's "+" opens a session on; None: no "+"
     new_session_launcher: str = ""
     focus_command: str = ""              # empty: a tap only highlights the row
+    focus_commands: dict = field(default_factory=dict)  # label -> its own focus command, in place of focus_command; "": none
     claude: str = ""                     # the CLI that writes to-do lines; empty: none
     todo_dir: str = "~/.cache/agent-control/todo"
     control_dir: str = CONTROL_DIR
@@ -63,6 +64,8 @@ class Settings:
         labels = [label for label, _ in self.hosts]
         if len(set(labels)) != len(labels):
             raise SettingsError(f"AGENT_CONTROL_HOSTS names a machine twice: {', '.join(labels)}")
+        if set(self.focus_commands) - set(labels):
+            raise SettingsError(f"a focus command for a host not in AGENT_CONTROL_HOSTS: {', '.join(set(self.focus_commands) - set(labels))}")
         if not (math.isfinite(self.interval) and self.interval > 0):
             raise SettingsError(f"AGENT_CONTROL_INTERVAL must be a number of seconds above 0, not {self.interval}")
         if self.prometheus and not re.match(r"\Ahttps?://\S+\Z", self.prometheus):
@@ -75,6 +78,9 @@ class Settings:
         if not self.bind:
             raise SettingsError("AGENT_CONTROL_BIND must not be empty")
 
+    def focus_command_for(self, label):
+        return self.focus_commands.get(label, self.focus_command)
+
     @classmethod
     def from_env(cls, environ=None, local_name=None):
         """Settings from the environment (os.environ unless given). `local_name` is this machine's short host name,
@@ -84,7 +90,10 @@ class Settings:
         get = lambda name, default="": (environ.get(PREFIX + name) or "").strip() or default  # noqa: E731  as run.sh's ${...:-default}
         hosts = tuple(parse_host(entry, local_name) for entry in get("HOSTS", local_name).split(",") if entry.strip())
         windows = environ.get(PREFIX + "USAGE_WINDOWS")
-        warn_unknown(environ)
+        focus_variables = {focus_variable(label): label for label, _ in hosts}
+        if len(focus_variables) < len({label for label, _ in hosts}):  # the same label twice is complained of below
+            raise SettingsError(f"two hosts' labels give the same {PREFIX}FOCUS_COMMAND_<LABEL> name: {', '.join(l for l, _ in hosts)}")
+        warn_unknown(environ, focus_variables)
         return cls(
             device_key=read_device_key(environ),
             hosts=hosts,
@@ -93,7 +102,8 @@ class Settings:
             usage_labels=dict(fleet.USAGE_LABELS) if windows is None else usage_labels_from(windows),
             new_session_host=new_session_host(get("NEW_SESSION_HOST"), hosts, local_name),
             new_session_launcher=get("NEW_SESSION_LAUNCHER"),
-            focus_command=environ.get(PREFIX + "FOCUS_COMMAND", ""),
+            focus_command=get("FOCUS_COMMAND"),
+            focus_commands={label: environ[name].strip() for name, label in focus_variables.items() if name in environ},
             claude=environ[PREFIX + "CLAUDE"] if PREFIX + "CLAUDE" in environ else (find_claude() or ""),
             port=number(get("PORT", "8767"), "PORT", int),
             bind=get("BIND", "0.0.0.0"),
@@ -116,6 +126,12 @@ def new_session_host(named, hosts, local_name):
     if not named:
         return None
     return next((host for host in hosts if host[0] == named), None) or parse_host(named, local_name)
+
+
+def focus_variable(label):
+    """The variable that gives one host a focus command of its own: AGENT_CONTROL_FOCUS_COMMAND_<LABEL>, the label in
+    capitals with anything but a letter or digit as "_" (DEVBOX, MY_LAPTOP)."""
+    return f"{PREFIX}FOCUS_COMMAND_{re.sub(r'[^A-Z0-9]', '_', label.upper())}"
 
 
 def check_host(label, target):
@@ -159,13 +175,10 @@ def read_device_key(environ):
     return key
 
 
-def known_names():
-    return {PREFIX + name for name in SETTINGS + ELSEWHERE}
-
-
-def warn_unknown(environ):
-    """Logs a warning for each AGENT_CONTROL_* variable that is not a setting, with the one it most resembles."""
-    known = sorted(name[len(PREFIX):] for name in known_names())
+def warn_unknown(environ, extra=()):
+    """Logs a warning for each AGENT_CONTROL_* variable that is not a setting (nor one of `extra`, the names that
+    depend on the hosts), with the setting it most resembles."""
+    known = sorted({*SETTINGS, *ELSEWHERE, *(name[len(PREFIX):] for name in extra)})
     for name in sorted(n for n in environ if n.startswith(PREFIX) and n[len(PREFIX):] not in known):
         close = difflib.get_close_matches(name[len(PREFIX):], known, n=1)  # without the prefix, which every name shares
         log.warning("%s is not a setting of the hub and is ignored%s", name, f" (did you mean {PREFIX}{close[0]}?)" if close else "")

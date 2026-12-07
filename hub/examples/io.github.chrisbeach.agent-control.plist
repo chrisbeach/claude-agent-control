@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  A macOS LaunchAgent for the hub, the Mac's counterpart of agent-control.service:
+  it starts the hub when you log in and starts it again if it stops.
+  ../../install.sh installs it, with the path of your checkout and your home.
+  By hand: replace /Users/you/claude-agent-control and /Users/you below, then:
+    mkdir -p ~/Library/LaunchAgents ~/Library/Logs/agent-control
+    cp examples/io.github.chrisbeach.agent-control.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.chrisbeach.agent-control.plist
+    tail -f ~/Library/Logs/agent-control/hub.log
+  To stop it: launchctl bootout gui/$(id -u)/io.github.chrisbeach.agent-control
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.chrisbeach.agent-control</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/you/claude-agent-control/hub/run.sh</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/you/claude-agent-control/hub</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/you/Library/Logs/agent-control/hub.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/you/Library/Logs/agent-control/hub.log</string>
+</dict>
+</plist>

@@ -118,3 +118,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker run --rm -v "$PWD:/repo:ro" "${{ matrix.image }}" /repo/.github/scripts/in-container.sh
+
+  hub-install-macos:
+    name: install.sh hub (launchd)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./install.sh hub --yes
+      - name: The hub is running under launchd and answers
+        run: |
+          launchctl print "gui/$(id -u)/io.github.chrisbeach.agent-control" >/dev/null
+          curl -fsS http://127.0.0.1:8767/healthz
+          curl -fsS -H "Authorization: Bearer $(cat ~/.config/agent-control/device_key)" http://127.0.0.1:8767/api/fleet >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8767/api/fleet)" = 401
+      - name: A second run keeps the key and the settings, and starts the hub again
+        run: |
+          cp ~/.config/agent-control/device_key /tmp/key && cp hub/.env /tmp/env
+          ./install.sh hub --yes
+          cmp /tmp/key ~/.config/agent-control/device_key && cmp /tmp/env hub/.env
+          launchctl print "gui/$(id -u)/io.github.chrisbeach.agent-control" >/dev/null
+          curl -fsS http://127.0.0.1:8767/healthz
+      - if: failure()
+        run: tail -n 50 ~/Library/Logs/agent-control/hub.log || true

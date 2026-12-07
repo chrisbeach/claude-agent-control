@@ -270,6 +270,38 @@ sys.exit(0 if all(h["up"] for h in hosts.values()) else 1)
 PY
 }
 
+# The hub's LaunchAgent on macOS, which has no systemd: launchd starts it at login
+# and again whenever it stops, as systemd does on Linux. Its output goes to HUB_LOG.
+LAUNCH_AGENT=io.github.chrisbeach.agent-control
+HUB_LOG="$HOME/Library/Logs/agent-control/hub.log"
+
+# install_launch_agent PLIST: writes the example LaunchAgent there with this checkout's
+# paths, and (re)starts it. Exit 1 when launchd will not start it: in the gui domain,
+# that of whoever is logged in at the Mac's screen, which an SSH login alone does not have.
+install_launch_agent() {
+    local plist="$1" domain
+    domain="gui/$(id -u)"
+    mkdir -p "$(dirname "$plist")" "$(dirname "$HUB_LOG")"
+    "$PY" - "$HUB/examples/$LAUNCH_AGENT.plist" "$plist" "$HUB" "$HUB_LOG" <<'PY'
+import plistlib, sys
+example, plist, hub, log = sys.argv[1:]
+with open(example, "rb") as f:
+    agent = plistlib.load(f)
+agent.update(ProgramArguments=[hub + "/run.sh"], WorkingDirectory=hub, StandardOutPath=log, StandardErrorPath=log)
+with open(plist, "wb") as f:
+    plistlib.dump(agent, f)
+PY
+    launchctl bootout "$domain/$LAUNCH_AGENT" 2>/dev/null || true   # one started before, with the old settings
+    # bootout returns before launchd has quite let go of the old one, and a bootstrap
+    # in that moment fails (5: Input/output error), so it is given a few seconds.
+    local tries=0
+    until launchctl bootstrap "$domain" "$plist" 2>/dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 10 ] || return 1
+        sleep 1
+    done
+}
+
 install_hub() {
     step "The hub: Python packages"
     local vpy="$HUB/.venv/bin/python"
@@ -374,28 +406,46 @@ PY
     fi
 
     step "The hub: running it"
-    local unit="$HOME/.config/systemd/user/agent-control.service" started=0
+    local service="" follow="" recent="" started=0
     if [ "$OS" = Linux ] && systemctl --user show-environment >/dev/null 2>&1; then
-        if [ -f "$unit" ] || ! fetch "$(hub_local_url)/healthz" >/dev/null; then
-            mkdir -p "$(dirname "$unit")"
+        service="$HOME/.config/systemd/user/agent-control.service"
+        follow="journalctl --user -u agent-control -f"
+        recent="journalctl --user -u agent-control -n 30"
+    elif [ "$OS" = Darwin ]; then
+        service="$HOME/Library/LaunchAgents/$LAUNCH_AGENT.plist"
+        follow="tail -f $HUB_LOG"
+        recent="tail -n 30 $HUB_LOG"
+    fi
+    if [ -z "$service" ]; then
+        ok "No systemd user session here, so it is yours to start and keep running:"
+        ok "  $HUB/run.sh"
+    elif [ -f "$service" ] || ! fetch "$(hub_local_url)/healthz" >/dev/null; then
+        if [ "$OS" = Darwin ]; then
+            if install_launch_agent "$service"; then
+                ok "Started as a LaunchAgent, which starts it again at every login (logs: $follow)"
+                started=1
+            else
+                warn "launchd would not start it. Log in at this Mac's screen and run this again, or by hand:"
+                warn "  launchctl bootstrap gui/$(id -u) $service"
+            fi
+        else
+            mkdir -p "$(dirname "$service")"
             awk -v run="ExecStart=\"$HUB/run.sh\"" '/^#/ { next } /^ExecStart=/ { print run; next } { print }' \
-                "$HUB/examples/agent-control.service" > "$unit"
+                "$HUB/examples/agent-control.service" > "$service"
             systemctl --user daemon-reload
             systemctl --user enable -q agent-control
             systemctl --user restart agent-control
-            ok "Started as a systemd user service (logs: journalctl --user -u agent-control -f)"
+            ok "Started as a systemd user service (logs: $follow)"
             if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
                 loginctl enable-linger "$(id -un)" 2>/dev/null \
                     || warn "Could not turn on lingering, so the hub stops when you log out: sudo loginctl enable-linger $(id -un)"
             fi
-        else
-            ok "A hub you run some other way already answers on port $(hub_port): left as it is."
-            ok "Restart it yourself so that it reads the settings above."
+            started=1
         fi
-        started=1
     else
-        ok "No systemd user session here, so it is yours to start and keep running:"
-        ok "  $HUB/run.sh"
+        ok "A hub you run some other way already answers on port $(hub_port): left as it is."
+        ok "Restart it yourself so that it reads the settings above."
+        started=1
     fi
 
     if [ "$started" = 1 ]; then
@@ -403,7 +453,7 @@ PY
         hub_report || status=$?
         case "$status" in
             1) warn "Not every machine reports yet (reasons above); $(hub_local_url)/healthz has the latest." ;;
-            2) warn "The hub did not answer on $(hub_local_url): journalctl --user -u agent-control -n 30" ;;
+            2) warn "The hub did not answer on $(hub_local_url): $recent" ;;
         esac
     fi
 

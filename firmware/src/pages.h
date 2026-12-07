@@ -6,7 +6,7 @@
  *   GET  /screen         -> "on" or "off" (bearer)
  *   POST /screen?on=0|1  -> switches the panel off or back on (bearer)
  *
- * "bearer" = Authorization: Bearer <the device key>. /ota is ota.c's, /leds leds.c's. */
+ * "bearer" = Authorization: Bearer <the device key>. /ota is ota.c's, /leds leds.c's, /settings settings.c's. */
 #pragma once
 
 #include <stdbool.h>

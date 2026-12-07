@@ -8,9 +8,9 @@
 #include "esp_err.h"
 #include "lvgl.h"
 
-/* Brings up I2C, the expander, the panel, touch and the LVGL port task. A touch
- * controller that does not answer is logged and skipped, not fatal. */
-esp_err_t board_init(void);
+/* Brings up I2C, the expander, the panel, touch and the LVGL port task, the picture and touch upside
+ * down with `rotate_180`. A touch controller that does not answer is logged and skipped, not fatal. */
+esp_err_t board_init(bool rotate_180);
 
 bool board_touch_available(void);
 

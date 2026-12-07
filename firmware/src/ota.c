@@ -21,7 +21,6 @@ static const char *TAG = "ota";
 
 static volatile bool s_in_progress;
 static esp_timer_handle_t s_rollback_timer;
-static esp_timer_handle_t s_restart_timer;
 
 const char *ota_state_name(void) {
     esp_ota_img_states_t state;
@@ -76,12 +75,6 @@ static esp_err_t send_error(httpd_req_t *req, const char *status, const char *de
     cJSON *json = cJSON_CreateObject();
     cJSON_AddStringToObject(json, "error", detail);
     return device_http_send_json(req, status, json);
-}
-
-static void restart_cb(void *arg) {
-    (void)arg;
-    ESP_LOGI(TAG, "restarting into the new image");
-    esp_restart();
 }
 
 static esp_err_t ota_handler(httpd_req_t *req) {
@@ -154,7 +147,7 @@ static esp_err_t ota_handler(httpd_req_t *req) {
     }
     ESP_LOGI(TAG, "wrote %u bytes to %s (%s); rebooting", (unsigned)received, target->label, next.version);
     esp_err_t sent = device_http_send_json(req, "200 OK", json);
-    esp_timer_start_once(s_restart_timer, 700 * 1000); /* let the reply leave first */
+    device_http_restart_soon();
     return sent;
 }
 
@@ -178,8 +171,6 @@ void ota_confirm(void) {
 }
 
 esp_err_t ota_start(httpd_handle_t server, uint32_t confirm_timeout_s) {
-    const esp_timer_create_args_t restart_args = {.callback = restart_cb, .name = "ota_restart"};
-    ESP_ERROR_CHECK(esp_timer_create(&restart_args, &s_restart_timer));
     const esp_timer_create_args_t rollback_args = {.callback = rollback_cb, .name = "ota_rollback"};
     ESP_ERROR_CHECK(esp_timer_create(&rollback_args, &s_rollback_timer));
     esp_ota_img_states_t state;

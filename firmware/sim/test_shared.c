@@ -1,5 +1,5 @@
-/* Tests of the shared code LVGL has no part in: fleet.c's parse of the hub's /api/fleet answer, and
- * ui_rules.c. Built with the address and undefined-behaviour sanitizers, so a write past a buffer
+/* Tests of the shared code LVGL has no part in: fleet.c's parse of the hub's /api/fleet answer,
+ * ui_rules.c, and settings_rules.c (the board's settings). Built with the address and undefined-behaviour sanitizers, so a write past a buffer
  * fails here rather than on the board.
  *   test_shared DIR    DIR holds test_fixtures.py's <name>.json and <name>.expect pairs
  * Run via `make test`. */
@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "fleet.h"
+#include "settings_rules.h"
 #include "ui_rules.h"
 
 static int failures;
@@ -306,6 +307,37 @@ static void test_elapsed(void) {
     CHECK_STR(small, "23"); /* cut to the buffer, not past it */
 }
 
+/* ---- settings_rules.c: the values (tools/test_board_settings.py checks the rules against board_settings.py's) */
+
+static void test_settings(void) {
+    char why[128], text[SETTING_TEXT_MAX];
+    static settings_t settings;
+    for (int i = 0; i < SETTING_COUNT; i++) CHECK(setting_find(setting_name(i)) == i);
+    CHECK(setting_find("wifi") == -1);
+    CHECK(setting_secret(SETTING_WIFI_PASSWORD) && setting_secret(SETTING_DEVICE_KEY) && !setting_secret(SETTING_WIFI_SSID));
+    char longest[AC_DEVICE_KEY_MAX + 2];
+    memset(longest, 'k', AC_DEVICE_KEY_MAX);
+    longest[AC_DEVICE_KEY_MAX] = '\0';
+    CHECK(setting_check(SETTING_DEVICE_KEY, longest, why, sizeof(why)));
+    setting_put(&settings, SETTING_DEVICE_KEY, longest);
+    CHECK_STR(setting_get(&settings, SETTING_DEVICE_KEY, text), longest); /* the longest key fits its field */
+    strcat(longest, "k");
+    CHECK(!setting_check(SETTING_DEVICE_KEY, longest, why, sizeof(why)));
+    CHECK(setting_check(SETTING_LEDS_GPIO, "-1", why, sizeof(why)));
+    setting_put(&settings, SETTING_LEDS_GPIO, "-1");
+    CHECK(settings.leds_gpio == -1);
+    CHECK_STR(setting_get(&settings, SETTING_LEDS_GPIO, text), "-1");
+    setting_put(&settings, SETTING_ROTATE_180, "001");
+    CHECK(settings.rotate_180 == 1);
+    CHECK(!setting_check(SETTING_LEDS_GPIO, "99999999999999999999", why, sizeof(why)));
+    CHECK(strstr(why, "-1 to 48") != NULL);
+    CHECK(!setting_check(SETTING_WIFI_SSID, "", why, sizeof(why))); /* empty is never a value: only not set */
+    CHECK(setting_check(SETTING_TIMEZONE, "auto", why, sizeof(why)));
+    char small[8];
+    CHECK(!setting_check(SETTING_HUB_URL, "ftp://x", small, sizeof(small)));
+    CHECK(strlen(small) == sizeof(small) - 1); /* the reason is cut to its buffer */
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s FIXTURE_DIR\n", argv[0]);
@@ -322,6 +354,7 @@ int main(int argc, char **argv) {
     test_dimmed();
     test_sub_text();
     test_elapsed();
+    test_settings();
     if (failures) {
         fprintf(stderr, "%d failed\n", failures);
         return 1;

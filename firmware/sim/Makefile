@@ -23,9 +23,12 @@ LVGL_SRC = $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
 SRC = sim_main.c ../shared/fleet.c ../shared/ui.c ../shared/ui_rules.c $(CJSON_DIR)/cJSON.c
 OBJ = $(patsubst %.c,build/%.o,$(notdir $(SRC))) $(patsubst $(LVGL_DIR)/%.c,build/lvgl/%.o,$(LVGL_SRC))
 HEADERS = $(wildcard ../shared/*.h) lv_conf.h
-# The tests need no LVGL; they run under the sanitizers, so an overrun fails them.
-TEST_CFLAGS = -O1 -g -std=gnu11 -Wall -Wextra -I../shared -I$(CJSON_DIR) -fsanitize=address,undefined -fno-sanitize-recover=all
-TEST_SRC = test_shared.c ../shared/fleet.c ../shared/ui_rules.c $(CJSON_DIR)/cJSON.c
+# The tests need no LVGL; they run under the sanitizers, so an overrun fails them. The settings' bounds come
+# from the header the firmware's build writes (tools/board_settings.py), here from secrets.ini.example.
+SETTINGS_H = build/settings/ac_settings.h
+TEST_CFLAGS = -O1 -g -std=gnu11 -Wall -Wextra -I../shared -I$(CJSON_DIR) -I$(dir $(SETTINGS_H)) \
+              -fsanitize=address,undefined -fno-sanitize-recover=all
+TEST_SRC = test_shared.c ../shared/fleet.c ../shared/ui_rules.c ../shared/settings_rules.c $(CJSON_DIR)/cJSON.c
 
 # The version a clone holds, from its header's MAJOR, MINOR and PATCH.
 version_of = $$(sed -nE 's/^\#define $(2)_(MAJOR|MINOR|PATCH) +([0-9]+).*/\2/p' $(1) | paste -sd. -)
@@ -63,7 +66,10 @@ build/cJSON.o: $(CJSON_DIR)/cJSON.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/test_shared: $(TEST_SRC) $(HEADERS)
+$(SETTINGS_H): ../tools/board_settings.py ../secrets.ini.example
+	python3 ../tools/board_settings.py header $(dir $@) ../secrets.ini.example
+
+build/test_shared: $(TEST_SRC) $(HEADERS) $(SETTINGS_H)
 	@mkdir -p build
 	$(CC) $(TEST_CFLAGS) $(TEST_SRC) -o $@ -lm
 

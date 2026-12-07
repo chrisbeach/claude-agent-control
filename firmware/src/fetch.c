@@ -3,14 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "device_http.h" /* DEVICE_KEY_MAX */
+#include "device_http.h" /* AC_DEVICE_KEY_MAX */
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 
 static const char *TAG = "fetch";
 
-#define AUTH_LEN (sizeof("Bearer ") + DEVICE_KEY_MAX) /* "Bearer ", the longest key, its NUL */
+#define AUTH_LEN (sizeof("Bearer ") + AC_DEVICE_KEY_MAX) /* "Bearer ", the longest key, its NUL */
 
 /* "Bearer <key>" into `out` (AUTH_LEN bytes); false for a key too long to send whole. */
 static bool bearer_header(const char *bearer, char *out) {

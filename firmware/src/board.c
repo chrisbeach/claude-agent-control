@@ -1,6 +1,5 @@
 #include "board.h"
 
-#include "ac_settings.h"
 #include "boards/board_profile.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -18,8 +17,9 @@
 
 static const char *TAG = "board";
 
-/* AC_ROTATE_180=1 (secrets.ini `rotate_180`) turns the picture and the touch
- * coordinates upside down, for a board mounted with its USB sockets the other way. */
+/* The `rotate_180` setting turns the picture and the touch coordinates upside down, for a
+ * board mounted with its USB sockets the other way. */
+static bool rotated;
 
 #define H_RES ((int)BOARD.timings.h_res)
 #define V_RES ((int)BOARD.timings.v_res)
@@ -120,7 +120,7 @@ static esp_err_t touch_init(void) {
             .rst_gpio_num = GPIO_NUM_NC, /* reset is on the expander, done in touch_reset() */
             .int_gpio_num = GPIO_NUM_NC,
             .levels = {.reset = 0, .interrupt = 0},
-            .flags = {.swap_xy = 0, .mirror_x = AC_ROTATE_180, .mirror_y = AC_ROTATE_180},
+            .flags = {.swap_xy = 0, .mirror_x = rotated, .mirror_y = rotated},
         };
         return esp_lcd_touch_new_i2c_gt911(io, &cfg, &touch);
     }
@@ -128,7 +128,6 @@ static esp_err_t touch_init(void) {
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-#if AC_ROTATE_180
 /* The RGB panel has no controller to flip the picture, and the driver's mirror
  * flags do nothing when LVGL draws straight into the panel's frame buffers. So
  * LVGL draws into a canvas of its own, and each finished frame is copied, pixel
@@ -212,7 +211,7 @@ static lv_display_t *add_rotated_display(void) {
     lvgl_port_unlock();
     return disp;
 }
-#else
+
 static lv_display_t *add_direct_display(void) {
     /* Direct mode on the panel's own two PSRAM frame buffers: no tearing, no copy. */
     lvgl_port_display_cfg_t disp_cfg = {
@@ -229,7 +228,6 @@ static lv_display_t *add_direct_display(void) {
     lvgl_port_display_rgb_cfg_t rgb_cfg = {.flags = {.bb_mode = true, .avoid_tearing = true}};
     return lvgl_port_add_disp_rgb(&disp_cfg, &rgb_cfg);
 }
-#endif
 
 static esp_err_t lvgl_init(void) {
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
@@ -237,11 +235,7 @@ static esp_err_t lvgl_init(void) {
     port_cfg.task_stack = 12 * 1024;
     ESP_RETURN_ON_ERROR(lvgl_port_init(&port_cfg), TAG, "lvgl port");
 
-#if AC_ROTATE_180
-    display = add_rotated_display();
-#else
-    display = add_direct_display();
-#endif
+    display = rotated ? add_rotated_display() : add_direct_display();
     ESP_RETURN_ON_FALSE(display, ESP_FAIL, TAG, "add display");
 
     if (touch) {
@@ -251,7 +245,8 @@ static esp_err_t lvgl_init(void) {
     return ESP_OK;
 }
 
-esp_err_t board_init(void) {
+esp_err_t board_init(bool rotate_180) {
+    rotated = rotate_180;
     ESP_RETURN_ON_ERROR(i2c_init(), TAG, "i2c");
     /* Backlight off until the first screen is drawn, so there is no white flash. */
     ESP_RETURN_ON_ERROR(ch422g_set(BOARD.exio_backlight, false), TAG, "backlight");

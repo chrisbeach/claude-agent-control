@@ -1,8 +1,8 @@
-/* Optional status lights: a WS2812B strip on AC_LEDS_GPIO (secrets.ini `leds_gpio`; GPIO 6 is "AD"
+/* Optional status lights: a WS2812B strip on the `leds_gpio` setting's pin (GPIO 6 is "AD"
  * on the Sensor header, the board's only free pin), powered from that header's 3V3. Only the first
  * LEDS light, one per band (a band = one of the header's three counts); the rest of an uncut strip
- * is sent black so none stays lit from power-up. LED 0 is the left band, unless AC_LEDS_REVERSED
- * (secrets.ini `leds_reversed`) says the strip was fitted from the other end.
+ * is sent black so none stays lit from power-up. LED 0 is the left band, unless the `leds_reversed`
+ * setting says the strip was fitted from the other end.
  *
  * A band whose state's pill pulses (NEEDS INPUT) pulses with it: the pill's own clock (ui_pulse_opa), so
  * in step with the screen, but deeper (LEDS_PULSE_LOW), redrawn every FRAME_MS by a task that
@@ -23,7 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ac_settings.h"
 #include "device_http.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -50,6 +49,7 @@ static uint8_t rgb[LEDS][3] = {{160, 110, 50}, {160, 110, 50}, {160, 110, 50}}; 
 static uint8_t pulsing;       /* bit b: band b pulses */
 static esp_err_t last_err = ESP_OK;
 static bool dark;             /* leds_dark(): every band black, its colour kept for when the screen is back on */
+static bool reversed;         /* LED 0 is the right band */
 
 static uint8_t scaled(uint32_t channel) { return (uint8_t)(channel * LEDS_CAP / 255); }
 
@@ -69,7 +69,7 @@ static void show_locked(float light) {
     if (!strip) return;
     for (int i = 0; i < LEDS_CLEARED; i++) {
         if (i < LEDS) {
-            int band = AC_LEDS_REVERSED ? LEDS - 1 - i : i;
+            int band = reversed ? LEDS - 1 - i : i;
             const uint8_t *c = rgb[band];
             float k = dark ? 0.0f : pulsing & (1 << band) ? light : 1.0f;
             led_strip_set_pixel(strip, i, (uint32_t)(c[0] * k + 0.5f), (uint32_t)(c[1] * k + 0.5f),
@@ -181,10 +181,11 @@ void leds_set(const uint32_t colours[3], const uint8_t levels[3], uint8_t pulse)
     apply(next, pulse);
 }
 
-esp_err_t leds_start(httpd_handle_t server) {
+esp_err_t leds_start(httpd_handle_t server, int gpio, bool reversed_strip) {
     lock = xSemaphoreCreateMutex();
+    reversed = reversed_strip;
     led_strip_config_t config = {
-        .strip_gpio_num = AC_LEDS_GPIO,
+        .strip_gpio_num = gpio,
         .max_leds = LEDS_CLEARED,
         .led_model = LED_MODEL_WS2812,
         .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,

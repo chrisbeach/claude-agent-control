@@ -95,7 +95,7 @@ The board runs a small HTTP server on port 80, announced over mDNS as
 | `POST /ota` | Body = `firmware.bin`: written to the other slot, then the board reboots into it. |
 | `GET /screenshot` | The screen as LVGL draws it, raw RGB565, 800×480. `python3 sim/render.py --raw shot.raw shot.png` makes a PNG. |
 | `POST /tap?row=N`, `POST /tap?new=1` | What a finger on row N, or on the "+", does. These are real taps: a window comes forward, a session opens. |
-| `POST /leds?c=RRGGBB[,RRGGBB,RRGGBB][&p=100]` | Sets the optional LEDs (left first; `p` = which pulse) until the next answer from the hub. |
+| `POST /leds?c=RRGGBB[,RRGGBB,RRGGBB][&p=100]` | Sets the optional LEDs (left first; `p` = which pulse) until the next answer from the hub. A test: the colours show as sent, not at the per-state levels the fleet's lights use (see [Optional status LEDs](#optional-status-leds)). |
 | `POST /screen?on=0`, `POST /screen?on=1` | Switches the panel off, or back on. Off: the backlight and the optional LEDs are dark whatever the sessions do, and a touch on the glass does nothing. On: the backlight goes back to its usual rule, lit for a minute first, as after a touch. Answers `on` or `off`; `GET /screen` only says which. |
 
 `/screen` is for a "screens off" button or script that darkens a room's monitors, so
@@ -123,13 +123,18 @@ script reports the rollback.
 
 Three WS2812B LEDs (a cut piece of strip) can mirror the header's three counts,
 NEEDS INPUT, WORKING and DONE from left to right: each lights in its state's
-colour, fully saturated, while that count is above zero, and the NEEDS INPUT one
-(on the left) pulses like its pill. The DONE light only counts sessions
-that still have something for you to do. Wire the strip's data line to GPIO 6 (the
-`AD` pin of the board's Sensor header, the one GPIO the board leaves free) and power
-it from that header's 3V3 and GND; they run at full brightness, and as
-the colours are fully saturated three LEDs draw at most about 120 mA, well within
-the board's 800 mA 3.3 V regulator (an SGM2212). Then set `leds_gpio = 6` (and `leds_reversed = 1` if the strip's first
+colour, fully saturated, while that count is above zero. Each has its own level,
+by how much it asks of you: NEEDS INPUT at full brightness, DONE at 200/255 and
+WORKING, which needs nothing from you, at 160/255. The NEEDS INPUT light (on the
+left) pulses in step with its pill(s): the pills and the LED follow one clock, so
+they rise and fall together however late each began. It keeps the pill's period
+and ease but does not dip as deep, never below a quarter of its light (about 34 %
+at the bottom of the pulse, about 62 % on average), so it still reads as lit. The
+DONE light only counts sessions that still have something for you to do. Wire the
+strip's data line to GPIO 6 (the `AD` pin of the board's Sensor header, the one
+GPIO the board leaves free) and power it from that header's 3V3 and GND; even at
+full brightness, as the colours are fully saturated, three LEDs draw at most about
+120 mA, well within the board's 800 mA 3.3 V regulator (an SGM2212). Then set `leds_gpio = 6` (and `leds_reversed = 1` if the strip's first
 LED is under the right-hand count) in `secrets.ini`. The counts are drawn 86 px
 (16.5 mm) apart around the screen's centre line, so LEDs mounted above the glass at
 that spacing each sit over their own count.

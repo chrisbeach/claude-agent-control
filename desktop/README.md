@@ -73,7 +73,13 @@ it has a desktop.
 On a machine without a desktop (a server you reach over SSH), a tap says THE FOCUS
 COMMAND IS NOT INSTALLED ON \<MACHINE>; there is no window to raise there. A tap on a
 Mac's session says the same: this tool is for GNOME, and the repository has none for
-macOS.
+macOS. To have such a machine say WINDOW SWITCHING IS NOT SET UP FOR \<MACHINE>
+instead, set its own command empty in `hub/.env` (the label in capitals, anything but
+a letter or digit as `_`), or to a command of your own:
+
+```bash
+AGENT_CONTROL_FOCUS_COMMAND_NAS=
+```
 
 ### The + button
 
@@ -86,6 +92,8 @@ AGENT_CONTROL_NEW_SESSION_LAUNCHER=agent-control-new  # the launcher install.sh 
 
 The launcher runs `agent-control-window new`: a terminal in `~/dev` (or your home folder
 if there is no `~/dev`) running `claude`, raised and marked as soon as its window shows.
+It finds `claude` where the hub's probe does: `CLAUDE_BIN`, `PATH`, then where Claude
+Code's installers put it (the list is in [hub/README.md](../hub/README.md#install-and-run)).
 It uses Ptyxis, GNOME's terminal, as `ptyxis -s` by default. For another terminal,
 re-run the installer with that terminal's command and its run-a-program flag:
 

@@ -5,16 +5,19 @@ you list, and serves them to the display.
 
 ![The display long-polls the hub for sessions and sends taps back; the hub runs a probe on each machine, as a child process on its own and over SSH on the others, and runs a tap's command on the session's machine (agent-control-window on a GNOME desktop)](../docs/how-it-works.svg)
 
-- **Probe** (`agent_control/probe.py`, one file, standard library only): prints the
-  machine's sessions as a JSON line every few seconds. The list is
-  `claude agents --json`, the CLI's machine-readable session list; each session's
-  title and whether it has been used come from the Claude Agent SDK when that
-  package can be imported, and its token cost and (once it has been used) its last
-  turn are read straight from its transcript file.
+- **Probe** (`agent_control/probe.py`, one file, standard library only, Python 3.8 or
+  later): prints the machine's sessions as a JSON line every few seconds. The list is
+  `claude agents --json`, the CLI's machine-readable session list; everything else
+  about a session is read straight from its transcript file: whether it has been
+  used, its title, when it last wrote, its token cost and (once it has been used)
+  its last turn.
 - **Hub** (`agent_control/hub.py`): keeps one probe running per machine: as a child
-  process on its own machine, and as `ssh <host> python3 -` on the others (the script
-  is piped over, so nothing has to be installed there). `agent_control/fleet.py` turns
-  the reports into what the display prints: upper-cased, sorted, counted.
+  process on its own machine, and as `ssh <target> python3 -` on the others (the
+  script is piped to that machine's plain `python3`, so nothing has to be installed
+  there). `agent_control/fleet.py` turns the reports into what the display prints:
+  upper-cased, sorted, counted. Beside it, `config.py` reads and checks the settings,
+  `remote.py` runs commands on the other machines, `usage.py` fetches the usage
+  gauges' figures and `metrics.py` writes `/metrics`.
 
 A remote probe's `ssh` is also that machine's SSH master, with its control socket in
 `~/.cache/agent-control/ssh` on the hub's machine. A tap's focus command and the "+"
@@ -26,21 +29,31 @@ says so and every command connects on its own.
 ## Install and run
 
 The hub's own machine needs Python 3.10 or later. Every machine you list needs the
-`claude` CLI, and each of the others a `python3` for the probe. That one need not be
-3.10: the probe has been run on Python 3.9, a Mac's own.
+`claude` CLI, and each of the others a `python3` at 3.8 or later for the probe, the
+one a non-interactive `ssh <target> python3` finds (a Mac's own 3.9 will do). Nothing
+else is installed there. `claude` is looked for where Claude Code's installers put
+it, as an SSH command's `PATH` is bare: `CLAUDE_BIN` if set, then `PATH`,
+`~/.local/bin`, `~/.claude/local`, Homebrew's `/opt/homebrew/bin` and
+`/usr/local/bin`, npm's `~/.npm-global/bin` and `/usr/bin`, nvm's (newest Node first),
+Volta's and Bun's.
+
+An earlier version gave other machines a venv with the Claude Agent SDK
+(`bootstrap-host.sh`). It is no longer used; to remove it, run
+`rm -rf ~/.local/share/agent-control/venv` on each of them.
 
 A Mac can be listed (tested with one: Apple Silicon, `claude` from the native
 installer, the hub on Linux). Its sessions are listed and counted like any other
-machine's, and with the Agent SDK ([Titles on other machines](#titles-on-other-machines))
-they have titles, the done/idle distinction and to-do lines. Nothing in this
-repository raises a window or opens a session on macOS, though.
-`AGENT_CONTROL_FOCUS_COMMAND` is one command for every machine, so with it set to
-`desktop/`'s tool, which is for GNOME, a tap on a Mac session's row says THE FOCUS
-COMMAND IS NOT INSTALLED ON \<HOST> unless a tool of your own is at the same path
-there; and the "+" needs a systemd-based Linux desktop.
+machine's, with titles, the done/idle distinction and to-do lines. Nothing in this
+repository raises a window or opens a session on macOS, though. With
+`AGENT_CONTROL_FOCUS_COMMAND` set to `desktop/`'s tool, which is for GNOME, set
+`AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` empty for the Mac (or to a tool of your own):
+a tap on its rows then says WINDOW SWITCHING IS NOT SET UP FOR \<HOST> rather than
+THE FOCUS COMMAND IS NOT INSTALLED ON \<HOST>. The "+" needs a Linux desktop with a
+systemd user manager.
 
-`../install.sh hub` does all of this, asks which machines to show, and installs and
-starts the systemd user unit. By hand:
+`../install.sh hub` does all of this, asks which machines to show, checks that `ssh`
+and `python3` work on each of the others, and installs and starts the systemd user
+unit (on a Mac, a LaunchAgent: see below). By hand:
 
     cd hub
     python3 -m venv .venv            # Debian/Ubuntu: sudo apt install python3-venv first
@@ -58,6 +71,15 @@ Check it from another terminal:
 
 To keep it running, `examples/agent-control.service` is a systemd user unit.
 
+The hub can also run on a Mac. There `install.sh hub` installs a LaunchAgent,
+`~/Library/LaunchAgents/io.github.chrisbeach.agent-control.plist` (made from
+`examples/io.github.chrisbeach.agent-control.plist`, whose comments give the steps by
+hand). It starts the hub when you log in and again whenever it stops, and logs to
+`~/Library/Logs/agent-control/hub.log`. A LaunchAgent runs only while someone is
+logged in at the Mac's screen, so for a hub that is always on, turn on automatic
+login. macOS's privacy protection may stop it reading a checkout in `~/Documents`,
+`~/Desktop` or `~/Downloads`: keep the checkout elsewhere.
+
 Tests: `.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q`.
 
 ## Configuration
@@ -67,26 +89,49 @@ explains each one):
 
 | Variable | Default | |
 |---|---|---|
-| `AGENT_CONTROL_HOSTS` | this machine | Machines to show, comma-separated, in display order (at most 6). The others are reached with `ssh <name>` as the hub's user, non-interactively (`BatchMode=yes`), so a key without a passphrase prompt is needed. A Mac can be one of them: see [Install and run](#install-and-run). |
-| `AGENT_CONTROL_DEVICE_KEY_FILE` | `~/.config/agent-control/device_key` | The shared secret the display sends as a bearer token. `AGENT_CONTROL_DEVICE_KEY` gives the key itself instead. |
+| `AGENT_CONTROL_HOSTS` | this machine | Machines to show, comma-separated, in display order (1 to 6, no label twice). An entry is a `name`, which is both the label shown and the ssh destination (this machine when it is its short host name), or `LABEL=target`, where `target` is an ssh destination (an alias, `user@host`, an address) or `local` for this machine. A label has no spaces, quotes, `\`, `=` or `,`; a target does not start with `-`. The others are reached with `ssh <target>` as the hub's user, non-interactively (`BatchMode=yes`), so a key without a passphrase prompt is needed. A Mac can be one of them: see [Install and run](#install-and-run). |
+| `AGENT_CONTROL_DEVICE_KEY_FILE` | `~/.config/agent-control/device_key` | The shared secret the display sends as a bearer token. `AGENT_CONTROL_DEVICE_KEY` gives the key itself instead. Without a key the hub does not start. |
 | `AGENT_CONTROL_PORT`, `AGENT_CONTROL_BIND` | `8767`, `0.0.0.0` | Where the hub listens. |
-| `AGENT_CONTROL_NEW_SESSION_HOST` | empty (no "+") | The machine whose desktop the display's "+" opens a new session on. |
-| `AGENT_CONTROL_NEW_SESSION_LAUNCHER` | empty | The `.desktop` launcher the "+" starts there (its id: `agent-control-new` on a GNOME desktop set up with `desktop/install.sh`, or your own, e.g. `claude-terminal`). |
+| `AGENT_CONTROL_NEW_SESSION_HOST` | empty (no "+") | The machine whose desktop the display's "+" opens a new session on: one of the labels in `AGENT_CONTROL_HOSTS`, or a `name` or `LABEL=target` as there. |
+| `AGENT_CONTROL_NEW_SESSION_LAUNCHER` | empty | The `.desktop` launcher the "+" starts there (its id: `agent-control-new` on a GNOME desktop set up with `desktop/install.sh`, or your own, e.g. `claude-terminal`). Needed when `AGENT_CONTROL_NEW_SESSION_HOST` is set. |
 | `AGENT_CONTROL_FOCUS_COMMAND` | empty (a tap only highlights) | The command a tap runs to raise a session's window, with `{id}`, `{pid}`, `{state}` and `{title}` filled in; see below. |
+| `AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` | `AGENT_CONTROL_FOCUS_COMMAND` | One machine's own focus command. `<LABEL>` is its label in capitals with anything but a letter or digit as `_` (`laptop`: `LAPTOP`, `my-box`: `MY_BOX`). Empty: a tap on that machine's rows says WINDOW SWITCHING IS NOT SET UP FOR \<HOST>. |
 | `AGENT_CONTROL_CLAUDE` | the `claude` CLI, if found | The CLI that writes the to-do lines. Empty switches them off. |
-| `AGENT_CONTROL_PROMETHEUS` | empty (no gauges) | Prometheus base URL for the usage gauges; see below. |
-| `AGENT_CONTROL_USAGE_WINDOWS` | `seven_day=WEEK,seven_day_fable=FABLE,five_hour=5H` | Which allowance windows get a gauge, in order, and their labels (at most 3 windows; a label is cut to 5 characters). |
-| `AGENT_CONTROL_INTERVAL` | `3` | Seconds between probe reports. |
+| `AGENT_CONTROL_PROMETHEUS` | empty (no gauges) | Prometheus base URL (`http://` or `https://`) for the usage gauges; see below. |
+| `AGENT_CONTROL_USAGE_WINDOWS` | `seven_day=WEEK,seven_day_fable=FABLE,five_hour=5H` | Which allowance windows get a gauge, in order, and their labels, each `window=LABEL` (at most 3 windows; a label is cut to 5 characters). Empty: no gauges. |
+| `AGENT_CONTROL_INTERVAL` | `3` | Seconds between probe reports (above 0). |
+| `AGENT_CONTROL_PROTECT_STATUS` | `0` | `1`: `/healthz` and `/metrics` need the device key as a bearer token too. |
+| `AGENT_CONTROL_TIMEZONE` | this machine's | The POSIX TZ string `/api/fleet` gives as `tz` (1 to 63 of `A-Z a-z 0-9 < > + - , . / :`). By default it is read from the zone `$TZ` names, else `/etc/localtime`. |
+
+The hub checks every setting as it starts. A value it cannot use (a label given twice, a "+"
+host without a launcher, a port that is not one, a usage window that is not
+`window=LABEL`, no device key) stops it, with `agent-control cannot start: <reason>` in its log and
+exit status 2. A setting that is set but empty means its default, except
+`AGENT_CONTROL_CLAUDE`, `AGENT_CONTROL_USAGE_WINDOWS` and the
+`AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` ones, where empty means off. An
+`AGENT_CONTROL_*` variable that is not a setting is logged and ignored:
+`AGENT_CONTROL_FOCUS_COMMANDS is not a setting of the hub and is ignored (did you mean
+AGENT_CONTROL_FOCUS_COMMAND?)`.
 
 ## Endpoints
 
 | | |
 |---|---|
-| `GET /api/fleet[?rev=…&wait=25]` | The display's view. Bearer = the device key. Given the `rev` it last saw, the answer is held until something changes or `wait` seconds pass. |
+| `GET /api/fleet[?rev=…&wait=25]` | The display's view. Bearer = the device key. Given the `rev` it last saw, the answer is held until something changes or `wait` seconds pass. Its `tz` is the hub machine's time zone as a POSIX TZ string (see `AGENT_CONTROL_TIMEZONE`), left out when it cannot be told. |
 | `POST /api/focus?key=…` | Raise that session's window (a tap on its row). Bearer = the device key. Answers `{ok, message}`, the message ready to print. |
 | `POST /api/new` | Open a new session (the "+"). Bearer = the device key. Answers `{ok, message}`. |
-| `GET /healthz` | Per machine: reporting or not, last error. |
-| `GET /metrics` | Prometheus text: loop heartbeat and restarts, per-machine probe state, sessions by state. |
+| `GET /healthz` | Per machine, by label: reporting or not, last error. |
+| `GET /metrics` | Prometheus text: loop heartbeat and restarts, per-machine probe state (label `probed_host`), sessions by state. |
+
+`/healthz` and `/metrics` are open to anyone who can reach the port, unless
+`AGENT_CONTROL_PROTECT_STATUS=1`. Then they need the device key too, and a Prometheus
+scrape job gives it:
+
+    - job_name: agent-control
+      authorization:
+        credentials: <the device key>
+      static_configs:
+        - targets: ["devbox:8767"]
 
 ## Session states
 
@@ -97,42 +142,33 @@ finished what it was asked: a result to look at), `working`, `running` (a headle
 `stopped`.
 
 The CLI has one word, "idle", for every session at rest. The hub calls such a
-session `done` when it has been used (it has a transcript, which the Agent SDK finds)
-and `idle` when it has not. On a machine where the SDK cannot be imported the probe
-cannot tell, and a session at rest becomes `done` only once the hub has itself seen it
-working. `done` lasts until the next prompt or the end of the session.
+session `done` when it has been used (it has a transcript with something in it) and
+`idle` when it has not. `done` lasts until the next prompt or the end of the session.
 
 A session at rest whose last turn you interrupted (Esc mid-turn, or a tool call turned
 down at its permission prompt) is `waiting`, shown as NEEDS INPUT, not `done`: it
 stopped short and wants to be told what to do next. The probe sees this in the
 transcript, where the newest message is the CLI's "[Request interrupted by user]"
-marker, and adds `"interrupted": true` to the session; so, like `done`, it needs the
-Agent SDK on that machine. Its time counts from the moment it was stopped, and a new
-prompt makes it `working` again.
+marker, and adds `"interrupted": true` to the session. Its time counts from the
+moment it was stopped, and a new prompt makes it `working` again.
 
 A machine whose probe has been silent for 12 s is shown as OFF and its sessions are
 withdrawn.
 
-## Titles on other machines
+## Titles
 
-Without the Agent SDK a machine's sessions are listed by name, with no title, no
-to-do line, no idle/done distinction and no telling an interrupted turn from a
-finished one. To give a machine the SDK:
-
-    ./bootstrap-host.sh laptop buildbox    # a venv at ~/.local/share/agent-control/venv there, no sudo
-
-It needs a Python at 3.10 or later on that machine, and takes the first `python3` or
-`python3.N` it finds that is new enough: on the login shell's `PATH`, then in
-`/opt/homebrew/bin` and `/usr/local/bin`. A Mac's own `python3` is 3.9, and Homebrew's
-newer one is not on the `PATH` of an SSH shell there (tested with Homebrew's Python
-3.14). When it finds none it says so, naming those places, and that machine's sessions
-stay listed by name. The SSH probe uses that venv when it exists. Restart the hub
-afterwards.
+A session's title is the first there is of: the one you gave it (`/rename`), the one
+Claude Code generated, the last prompt or summary near the end of its transcript,
+and its first prompt. The probe reads only the first and last 64 KB of the
+transcript, so a long session costs no more than a short one. The display shows
+titles in plain ASCII capitals (its font is Latin only): accents are dropped, and a
+title with no Latin letters at all shows as the session's name, or UNTITLED.
 
 ## Tap to raise a window
 
-A tap on a row runs `AGENT_CONTROL_FOCUS_COMMAND` on the session's own machine (in a
-shell there, or over SSH), with these filled in:
+A tap on a row runs `AGENT_CONTROL_FOCUS_COMMAND` (or that machine's own
+`AGENT_CONTROL_FOCUS_COMMAND_<LABEL>`) on the session's own machine (in a shell there,
+or over SSH), with these filled in:
 
 - `{id}`: the session id (a UUID).
 - `{pid}`: the `claude` process id.
@@ -144,6 +180,9 @@ shell there, or over SSH), with these filled in:
 The id and pid are validated before they reach the shell, and the fields are filled
 in one pass, so nothing in a title is itself filled in.
 
+- No command for that machine: WINDOW SWITCHING IS NOT SET UP ON THE HUB, or, when
+  its `AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` is set empty, WINDOW SWITCHING IS NOT SET
+  UP FOR \<HOST>.
 - Exit 0: the display shows WINDOW RAISED ON \<HOST>.
 - Otherwise the display shows the command's own reason if it printed one on stderr as
   `agent-control: <reason>` (anything after ` — ` is dropped), else COULD NOT RAISE
@@ -156,7 +195,8 @@ For a GNOME desktop (Wayland or X11), `desktop/` in this repository provides suc
 tool: `desktop/install.sh` installs a small GNOME Shell extension (under Wayland only
 code inside gnome-shell may raise a window) and the helper the hub runs, which raises
 the session's window and marks it that way. Install it on each machine with a GNOME
-desktop, then set, once for all of them:
+desktop, then set, once for all of them (a machine without it gets its own
+`AGENT_CONTROL_FOCUS_COMMAND_<LABEL>`):
 
     AGENT_CONTROL_FOCUS_COMMAND='$HOME/.local/bin/agent-control-window raise {pid} --highlight {state} {title}'
 
@@ -174,7 +214,15 @@ service (`systemd-run --user`), so the terminal gets the desktop session's
 environment (display, session bus) rather than the SSH connection's, and outlives it.
 It answers once the terminal has stayed up for a second; when it cannot (nobody
 logged in at the desktop, no such launcher) it says why in one line, which the
-display prints. Needs a systemd-based Linux desktop.
+display prints.
+
+It needs a Linux desktop with a systemd user manager; without one it says "There is
+no systemd user manager on \<host> to start the terminal in". The desktop counts as
+there when `graphical-session.target` is active (GNOME, KDE Plasma). Desktops that
+never start that target (XFCE, i3, sway or Hyprland started by hand) work too: the
+display is then looked for in the user manager's environment, and else in one of the
+user's running processes, whose session variables (`DISPLAY`, `WAYLAND_DISPLAY`,
+`XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS` and the like) are passed to the terminal.
 
 On a GNOME desktop, `desktop/install.sh` writes a launcher for this,
 `agent-control-new`: a terminal running `claude`, raised and marked like a tapped

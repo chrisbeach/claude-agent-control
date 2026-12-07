@@ -16,7 +16,7 @@
 # AC_ROTATE_180 (0 or 1), AC_UPLOAD_PORT.
 #
 # Linux and macOS (bash 3.2 or later), any CPU PlatformIO has an ESP32 toolchain
-# for. The README's "Manual installation" lists the same steps to do by hand.
+# for. hub/README.md and firmware/README.md list the same steps by hand.
 
 set -euo pipefail
 
@@ -698,7 +698,7 @@ Plug it in with a USB-C data cable and run: ./install.sh firmware"
             ok "http://$name.local/status answers: the board is on your network."
         else
             warn "http://$name.local/status does not answer from here. If the screen shows your sessions, .local"
-            warn "names just do not resolve on this network; if not, see \"If something is wrong\" in the README."
+            warn "names just do not resolve on this network; if not, see \"Troubleshooting\" in the README."
         fi
     fi
     ok "Later firmware goes over Wi-Fi: cd firmware && ./pio run -t ota"
@@ -707,7 +707,7 @@ Plug it in with a USB-C data cable and run: ./install.sh firmware"
 # ---------------------------------------------------------------- main
 
 [ "$(id -u)" != 0 ] || die "Run this as yourself, not as root: the hub reads your own Claude Code sessions."
-case "$OS" in Linux|Darwin) ;; *) die "This script is for Linux and macOS; on $OS, follow the README's manual installation." ;; esac
+case "$OS" in Linux|Darwin) ;; *) die "This script is for Linux and macOS; on $OS, follow the manual steps in hub/README.md and firmware/README.md." ;; esac
 PIO="$FW/pio"
 
 do_hub=0

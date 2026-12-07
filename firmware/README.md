@@ -64,12 +64,16 @@ it. LVGL and Espressif's LCD, touch, mDNS and LED-strip
 components come from the ESP component registry on the first build, at the versions
 `src/idf_component.yml` names.
 
-Every setting is compiled in, so changing `secrets.ini` means a rebuild and reflash.
-Before each build, `settings_header.py` reads `secrets.ini`, checks it (a missing
-setting, a misspelt one, a Wi-Fi password too short to be one: the build stops and
+The settings in `secrets.ini` are compiled in as the ones a newly flashed board starts
+with; what is later stored on the board wins over them (see
+[Settings and setup mode](#settings-and-setup-mode)). Before each build,
+`settings_header.py` reads `secrets.ini`, checks it (a misspelt setting, a Wi-Fi
+password too short to be one, a Wi-Fi name without its password: the build stops and
 says which line) and writes it out as `ac_settings.h` in the build directory, which
-the sources include. A value reaches the firmware exactly as it is typed in the file,
-whatever characters are in it: `secrets.ini.example` describes the format, and
+the sources include. A setting left out takes its default; the Wi-Fi name and
+password, `hub_url` and `device_key` may be empty, which makes a generic image that
+asks for them in setup mode. A value reaches the firmware exactly as it is typed in
+the file, whatever characters are in it: `secrets.ini.example` describes the format, and
 `tools/board_settings.py check` runs the same check without a build.
 
 The first build also writes the full ESP-IDF configuration, from
@@ -84,14 +88,64 @@ restarts and OTA updates behave. To boot it without replugging, for one boot onl
     esptool --chip esp32s3 --port /dev/ttyACM0 --before no-reset --after no-reset \
         load-ram .pio/build/waveshare7/bootloader.bin
 
+## Settings and setup mode
+
+`settings.c` starts from the values compiled in from `secrets.ini` and puts over them
+any stored in the board's NVS (namespace `settings`), which neither an OTA update nor
+`pio run -t upload` touches. A setting is stored there from the board's page (`/`),
+from `POST /settings`, or with
+
+    python3 tools/board_settings.py push --host agent-display.local [--key KEY] [--restart] NAME=VALUE ...
+
+which checks every value first by the same rules as a build, then sends them all in one
+`POST /settings`. Its key is `--key`, else `$DEVICE_KEY`, else `secrets.ini`'s; with
+none, only a board that has no device key yet takes it. Whatever comes in is checked
+again on the board (`shared/settings_rules.c`, which `tools/test_board_settings.py`
+runs against `board_settings.py` on the same values): all of them, before any is
+stored. An empty value is refused there: a stored setting is changed, never cleared.
+`pio run -t erase_upload` erases the whole flash before it writes, NVS included, and
+the board then starts from `secrets.ini` again.
+
+When a change takes effect:
+
+| Setting | |
+|---|---|
+| `timezone` | At once. `auto` follows the `tz` the hub sends with `/api/fleet` (UTC until it has); a POSIX TZ string wins over it. |
+| `device_key` | At once for the board's own pages; for its requests to the hub, at the next restart. |
+| The rest | At the next restart. `GET /settings` says `restart_needed` until then. |
+
+**Setup mode.** When the board has no Wi-Fi name, or has not been on its Wi-Fi within
+60 s of starting (and has not been since), `setup.c` opens an access point with no
+password, AGENT-CONTROL-\<the last two bytes of its MAC, in hex>, at 192.168.4.1,
+while the board goes on trying its own network. On it, the board's DHCP server names
+`http://192.168.4.1/` as the captive portal (option 114), its DNS server answers every
+name with 192.168.4.1, and any page it does not have is redirected to `/`, so a phone
+that joins opens the settings page by itself. The screen says SETUP, JOIN WI-FI
+AGENT-CONTROL-1A2B, THEN OPEN 192.168.4.1, with its own network's name. The access
+point closes once the board is on its Wi-Fi. A board on Wi-Fi with no hub address or
+no device key says instead OPEN HTTP://\<its IP>/ TO GIVE IT THE HUB'S ADDRESS AND
+DEVICE KEY, and asks the hub for nothing until it has both and has restarted.
+
+The settings page, `/`, is served whether or not the board is in setup mode. It asks
+for the Wi-Fi name (in setup mode, offering the networks a scan heard) and password,
+the hub's address and device key, the time zone and the board's name; a field left
+empty stays as it is, and one the board has no value for must be filled in. A board with a device
+key shows none of its values on it, and changes nothing unless the form also carries
+that key (`current_key`). After a save that needs one, the board restarts.
+
 ## Over-the-air updates and the board's own pages
 
 The board runs a small HTTP server on port 80, announced over mDNS as
-`<hostname>.local`. All but `/status` need `Authorization: Bearer <device key>`.
+`<hostname>.local`. All but `/status` and the settings page `/` need
+`Authorization: Bearer <device key>`. A board that has no device key yet refuses every
+bearer, and takes `POST /settings` without one.
 
 | | |
 |---|---|
-| `GET /status` | Running build (git describe, date, ELF sha), slot, OTA state, IP, uptime, free heap and free internal RAM, LVGL's heap (see [Hardware notes](#hardware-notes)), whether the backlight is lit right now (`"backlight"`), touch state. |
+| `GET /status` | Running build (git describe, date, ELF sha), slot, OTA state, IP, uptime, free heap and free internal RAM, LVGL's heap (see [Hardware notes](#hardware-notes)), whether the backlight is lit right now (`"backlight"`), touch state, whether its setup network is open (`"setup_mode"`). |
+| `GET /`, `POST /` | The settings page, and the form it posts (see [Settings and setup mode](#settings-and-setup-mode)). |
+| `GET /settings` | Every setting as stored, as strings, except the Wi-Fi password and the device key, for which `wifi_password_set` and `device_key_set` say only whether there is one; `timezone_in_use`, the zone the clock is shown in; `restart_needed`. |
+| `POST /settings[?restart=1]` | Body = a JSON object of settings, every value a string, as in `secrets.ini`: `{"wifi_ssid":"MyNetwork","wifi_password":"MyPassword"}`. All are checked before any is stored; one that will not do stores none (400, `{"setting":"…","error":"…"}`). Answers `changed` (the names), `restart_needed`, and `restarting`, which `restart=1` makes it do. |
 | `POST /ota` | Body = `firmware.bin`: written to the other slot, then the board reboots into it. An image built from another project is refused before anything is written: 400, `{"error":"image is project \"X\", this board runs \"agent-display\""}`. |
 | `GET /screenshot` | The screen as LVGL draws it, raw RGB565 at the screen's size, which the `X-Screen-Size: WxH` header gives (800×480 here). `python3 sim/render.py --raw shot.raw shot.png` makes a PNG; for another size, with `SIM_SIZE=WxH` before it. |
 | `POST /tap?row=N`, `POST /tap?new=1` | What a finger on row N, or on the "+", does. These are real taps: a window comes forward, a session opens. |
@@ -111,7 +165,8 @@ switched on.
 `pio run -t ota` (added by `ota_target.py`) builds, then runs `tools/ota_push.py`:
 it skips the upload when the board already runs that exact build, pushes it, waits
 for the board to come back on the new build, then for the build to confirm itself.
-Set `OTA_HOST=<ip>` when `<hostname>.local` does not resolve.
+Set `OTA_HOST=<ip>` when `<hostname>.local` does not resolve, and `DEVICE_KEY=<key>`
+when the board's key is not the one in `secrets.ini` (one given on its page, say).
 
 The partition table has two 6 MB app slots, and the bootloader's rollback is on: a
 new image runs "pending verify" until it has fetched the fleet from the hub
@@ -135,8 +190,9 @@ strip's data line to GPIO 6 (the `AD` pin of the board's Sensor header, the one
 GPIO the board leaves free) and power it from that header's 3V3 and GND; even at
 full brightness, as the colours are fully saturated, three LEDs draw at most about
 120 mA, well within the board's 800 mA 3.3 V regulator (an SGM2212). Then set `leds_gpio = 6` (and `leds_reversed = 1` if the strip's first
-LED is under the right-hand count) in `secrets.ini`. The counts are drawn 86 px
-(16.5 mm) apart around the screen's centre line, so LEDs mounted above the glass at
+LED is under the right-hand count) in `secrets.ini`, or on a running board with
+`tools/board_settings.py push --host agent-display.local --restart leds_gpio=6`. The
+counts are drawn 86 px (16.5 mm) apart around the screen's centre line, so LEDs mounted above the glass at
 that spacing each sit over their own count.
 
 `POST /screen?on=0` turns the LEDs off along with the backlight, whatever the counts
@@ -157,8 +213,10 @@ not needed to build it; it needs git, gcc, make and Pillow. A clone left from an
 older pin is refused: delete it and make again.
 
 - `make test` checks `lv_conf.h` against `sdkconfig.defaults` (`make check-lv-conf`
-  alone), then runs `test_shared.c`, the C tests of `fleet.c` and `ui_rules.c`, under
-  the sanitizers, on fleets written by the hub's own `fleet.py`.
+  alone), then runs `test_shared.c`, the C tests of `fleet.c`, `ui_rules.c`,
+  `settings_rules.c` and `setup_rules.c`, under the sanitizers, on fleets written by
+  the hub's own `fleet.py`. The settings' bounds come from `ac_settings.h` as
+  `tools/board_settings.py header` writes it from `secrets.ini.example`.
 - `make check-png` draws every scene at 800×480 in UTC and compares each one's pixels
   with `golden.sha256`; after a change that is meant to show, `make golden` writes it
   again.
@@ -180,20 +238,24 @@ is shown in UTC; `TZ=... make png` for another zone. After editing a header,
   [Porting to another board](#porting-to-another-board)), `lv_mem_psram.c` (LVGL's
   heap, in PSRAM), `wifi.c` (no modem sleep: the radio stays awake, so a tap's answer
   does not wait for the access point's next beacon; after a drop it rejoins in 1 s,
-  doubling to 30 s, back to 1 s once it has an address), `fetch.c` (HTTP with the
-  bearer key, a kept-alive long-poll session), `device_http.c` (the board's HTTP
-  server, mDNS, the bearer check), `pages.c` (`/status`, `/screenshot`, `/tap` and
-  `/screen`), `ota.c` (`/ota`, rollback), `leds.c` (the LEDs and `/leds`), `main.c`
-  (fetch loop, tap requests, backlight).
+  doubling to 30 s, back to 1 s once it has an address; the setup access point and
+  its scans), `fetch.c` (HTTP with the bearer key, a kept-alive long-poll session),
+  `device_http.c` (the board's HTTP server, mDNS, the bearer check), `settings.c`
+  (the settings in NVS, `/settings`, the time zone), `setup.c` (setup mode, the
+  settings page, the captive portal's DNS), `pages.c` (`/status`, `/screenshot`,
+  `/tap` and `/screen`), `ota.c` (`/ota`, rollback), `leds.c` (the LEDs and `/leds`),
+  `main.c` (fetch loop, tap requests, backlight).
 - `shared/`: compiled by both the firmware and the simulator. `fleet.c` (JSON to
   `ac_model_t`), `ui.c` (the LVGL screen, laid out for the display's size as read at
   run time), `ui_rules.c` (what the screen decides without LVGL: dimmed rows, a row's
-  second line, elapsed times, what keeps the backlight on), the embedded Antonio Bold
-  TTF.
+  second line, elapsed times, what keeps the backlight on), `settings_rules.c` (each
+  setting's name, bounds and check), `setup_rules.c` (the settings page's form and
+  HTML escaping, the captive portal's DNS answer), the embedded Antonio Bold TTF.
 - `sim/`: the desktop renderer and its tests.
 - `tools/board_settings.py`, `settings_header.py`: `secrets.ini`, checked and made
-  into the header the firmware is built with (`python3 -m unittest test_board_settings`
-  in `tools/` tests it).
+  into the header the firmware is built with (`board_settings.py header DIR` writes it
+  by hand), and `board_settings.py push`, settings sent to a running board
+  (`python3 -m unittest test_board_settings` in `tools/` tests it).
 - `tools/ota_push.py`, `ota_target.py`: the `pio run -t ota` upload.
 - `pio`: runs the PlatformIO that `../install.sh` set up.
 

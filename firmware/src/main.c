@@ -98,13 +98,39 @@ static void show_fetch_failure(void) {
     else if (esp_timer_get_time() - last_good_us > (int64_t)LINK_LOST_SECONDS * 1000000) show_link(UI_LINK_LOST, NULL);
 }
 
+/* What url_encode() makes of a string held in `size` bytes (its NUL included), at the longest. */
+#define ENCODED_LEN(size) (3 * ((size) - 1) + 1)
+
+/* `text` for a URL's query: every byte but A-Z a-z 0-9 - . _ ~ as %XX. A row key is "<host>:<pid>" with
+ * the host named by whoever runs it, and must reach the hub as it was sent. `out` holds
+ * ENCODED_LEN(strlen(text) + 1) bytes. */
+static void url_encode(const char *text, char *out) {
+    static const char hex[] = "0123456789ABCDEF";
+    for (const unsigned char *c = (const unsigned char *)text; *c; c++) {
+        if ((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') ||
+            *c == '-' || *c == '.' || *c == '_' || *c == '~') {
+            *out++ = (char)*c;
+        } else {
+            *out++ = '%';
+            *out++ = hex[*c >> 4];
+            *out++ = hex[*c & 0xF];
+        }
+    }
+    *out = '\0';
+}
+
 /* One long poll: returns true when the hub answered (changed or not). With a rev in
  * hand the hub holds the request until the fleet changes or LONG_POLL_SECONDS
  * pass; the first call (no rev) answers at once. */
 static bool fetch_once(void) {
-    char url[224];
-    if (have_model && rev[0]) snprintf(url, sizeof(url), "%s/api/fleet?rev=%s&wait=%d", AC_HUB_URL, rev, LONG_POLL_SECONDS);
-    else snprintf(url, sizeof(url), "%s/api/fleet", AC_HUB_URL);
+    char url[sizeof(AC_HUB_URL) + sizeof("/api/fleet?rev=&wait=") + ENCODED_LEN(sizeof(rev)) + 12]; /* 12: an int */
+    if (have_model && rev[0]) {
+        char encoded[ENCODED_LEN(sizeof(rev))];
+        url_encode(rev, encoded);
+        snprintf(url, sizeof(url), "%s/api/fleet?rev=%s&wait=%d", AC_HUB_URL, encoded, LONG_POLL_SECONDS);
+    } else {
+        snprintf(url, sizeof(url), "%s/api/fleet", AC_HUB_URL);
+    }
     fetch_result_t result;
     if (fetch_session_get(&session, url, MAX_FLEET_BODY, LONG_POLL_TIMEOUT_MS, &result) != ESP_OK) {
         show_fetch_failure();
@@ -176,11 +202,16 @@ static void on_new(void) { on_request(""); }
  * and shows the hub's answer. Its own connection: the long poll's is held open for up to LONG_POLL_SECONDS. */
 static void request_task(void *arg) {
     (void)arg;
-    char key[KEY_LEN], url[224], message[100];
+    char key[KEY_LEN], encoded[ENCODED_LEN(KEY_LEN)], message[100];
+    char url[sizeof(AC_HUB_URL) + sizeof("/api/focus?key=") + sizeof(encoded)]; /* never cut short */
     while (true) {
         xQueueReceive(request_queue, key, portMAX_DELAY);
-        if (key[0]) snprintf(url, sizeof(url), "%s/api/focus?key=%s", AC_HUB_URL, key);
-        else snprintf(url, sizeof(url), "%s/api/new", AC_HUB_URL);
+        if (key[0]) {
+            url_encode(key, encoded);
+            snprintf(url, sizeof(url), "%s/api/focus?key=%s", AC_HUB_URL, encoded);
+        } else {
+            snprintf(url, sizeof(url), "%s/api/new", AC_HUB_URL);
+        }
         bool ok = false;
         snprintf(message, sizeof(message), "NO ANSWER FROM THE HUB");
         fetch_result_t result;

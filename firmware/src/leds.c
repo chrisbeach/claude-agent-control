@@ -4,13 +4,13 @@
  * is sent black so none stays lit from power-up. LED 0 is the left band, unless AC_LEDS_REVERSED
  * (secrets.ini `leds_reversed`) says the strip was fitted from the other end.
  *
- * A band whose state's pill pulses (NEEDS INPUT) pulses the same way: the pill's period, depth and
- * ease (ui.h), redrawn every FRAME_MS by a task that sleeps while nothing pulses. The pulse starts
+ * A band whose state's pill pulses (NEEDS INPUT) pulses the same way: the pill's period and ease (ui.h),
+ * not quite as deep (LEDS_PULSE_FLOOR), redrawn every FRAME_MS by a task that sleeps while nothing pulses. The pulse starts
  * at full brightness when the band starts pulsing, as the pill does on the same fleet answer.
  *
  * POST /leds?c=RRGGBB            all bands one colour
  * POST /leds?c=RRGGBB,RRGGBB,... one colour per band, left band first
- * POST /leds?c=...&p=010         and these bands pulse (one digit per band, left band first)
+ * POST /leds?c=...&p=100         and these bands pulse (one digit per band, left band first)
  * (bearer = the device key): a test until the next fleet answer, when leds_set() takes over.
  *
  * leds_dark(true) (POST /screen?on=0, main.c) blacks every band out until leds_dark(false);
@@ -40,6 +40,8 @@
                          * 3 LEDs draw at most ~120 mA of the 3V3 regulator's 800 mA (SGM2212-3.3, Waveshare's
                          * schematic); it was 96 (~38 %), too dim behind a translucent printed case */
 #define FRAME_MS 20     /* a pulsing band is redrawn 50 times a second */
+#define LEDS_PULSE_FLOOR 0.25f /* a pulsing band's light never drops below this; the rest of the way it dips as the
+                                * pill: 34 % at the bottom, not 12 %, so the band reads a little brighter */
 
 static const char *TAG = "leds";
 static led_strip_handle_t strip;
@@ -55,13 +57,14 @@ static uint8_t scaled(uint32_t channel) { return (uint8_t)(channel * LEDS_CAP / 
 
 /* How much of a pulsing band's light shows `now_us` into its pulse, 0..1. The pill's opacity goes
  * 255 → UI_PULSE_LOW → 255 on the pill's ease-in-out. The screen blends that opacity in sRGB, while
- * an LED's light is linear, so the band takes opacity^2.2 to dip as deep to the eye (96/255 → 12 %). */
+ * an LED's light is linear, so opacity^2.2 dips as deep to the eye (96/255 → 12 %); the band lifts that
+ * dip by LEDS_PULSE_FLOOR. */
 static float pulse_light(int64_t now_us) {
     int32_t ms = (int32_t)((now_us - pulse_from_us) / 1000 % (2 * UI_PULSE_MS));
     int32_t t = (ms < UI_PULSE_MS ? ms : 2 * UI_PULSE_MS - ms) * LV_BEZIER_VAL_MAX / UI_PULSE_MS;
     int32_t eased = lv_cubic_bezier(t, LV_BEZIER_VAL_FLOAT(0.42), 0, LV_BEZIER_VAL_FLOAT(0.58), LV_BEZIER_VAL_MAX);
     float opa = (255.0f - (255 - UI_PULSE_LOW) * (float)eased / LV_BEZIER_VAL_MAX) / 255.0f;
-    return powf(opa, 2.2f);
+    return LEDS_PULSE_FLOOR + (1.0f - LEDS_PULSE_FLOOR) * powf(opa, 2.2f);
 }
 
 /* Sends the bands to the strip, pulsing ones at `light`. Lock held. */
@@ -171,7 +174,7 @@ void leds_dark(bool on) {
     if (!on && pulser) xTaskNotifyGive(pulser); /* a pulse that was held dark goes on */
 }
 
-void leds_set(const uint32_t colours[3], uint8_t pulse) {
+void leds_set(const uint32_t colours[3], const uint8_t levels[3], uint8_t pulse) {
     uint8_t next[LEDS][3];
     for (int i = 0; i < LEDS; i++) {
         /* Fully saturated, same hue: the screen's pastels read as near white through a diffuser. */
@@ -181,7 +184,7 @@ void leds_set(const uint32_t colours[3], uint8_t pulse) {
             if (c[k] < lo) lo = c[k];
             if (c[k] > hi) hi = c[k];
         }
-        for (int k = 0; k < 3; k++) next[i][k] = scaled(hi > lo ? (c[k] - lo) * 255 / (hi - lo) : c[k]);
+        for (int k = 0; k < 3; k++) next[i][k] = scaled((hi > lo ? (c[k] - lo) * 255 / (hi - lo) : c[k]) * levels[i] / 255);
     }
     apply(next, pulse);
 }

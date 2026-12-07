@@ -5,7 +5,7 @@
  * (secrets.ini `leds_reversed`) says the strip was fitted from the other end.
  *
  * A band whose state's pill pulses (NEEDS INPUT) pulses with it: the pill's own clock (ui_pulse_opa), so
- * in step with the screen, not quite as deep (LEDS_PULSE_FLOOR), redrawn every FRAME_MS by a task that
+ * in step with the screen, but deeper (LEDS_PULSE_LOW), redrawn every FRAME_MS by a task that
  * sleeps while nothing pulses.
  *
  * POST /leds?c=RRGGBB            all bands one colour
@@ -39,8 +39,8 @@
                          * 3 LEDs draw at most ~120 mA of the 3V3 regulator's 800 mA (SGM2212-3.3, Waveshare's
                          * schematic); it was 96 (~38 %), too dim behind a translucent printed case */
 #define FRAME_MS 20     /* a pulsing band is redrawn 50 times a second */
-#define LEDS_PULSE_FLOOR 0.25f /* a pulsing band's light never drops below this; the rest of the way it dips as the
-                                * pill: 34 % at the bottom, not 12 %, so the band reads a little brighter */
+#define LEDS_PULSE_LOW 0.05f /* a pulsing band's light at the bottom of the pulse: deeper than the pill's dip
+                              * would be in light (12 %), so the pulse is plain to see across the room */
 
 static const char *TAG = "leds";
 static led_strip_handle_t strip;
@@ -54,12 +54,14 @@ static bool dark;             /* leds_dark(): every band black, its colour kept 
 static uint8_t scaled(uint32_t channel) { return (uint8_t)(channel * LEDS_CAP / 255); }
 
 /* How much of a pulsing band's light shows now, 0..1: the pulsing pills' opacity this moment, from the
- * same clock (ui_pulse_opa on LVGL's tick). The screen blends that opacity in sRGB, while an LED's light
- * is linear, so opacity^2.2 dips as deep to the eye (96/255 → 12 %); the band lifts that dip by
- * LEDS_PULSE_FLOOR. */
+ * same clock (ui_pulse_opa on LVGL's tick), so the band is brightest and darkest with the pill. The screen
+ * blends that opacity in sRGB, while an LED's light is linear: the band follows opacity^2.2 (which on its
+ * own would bottom out at 12 %), stretched to run from full down to LEDS_PULSE_LOW. */
 static float pulse_light(void) {
     float opa = ui_pulse_opa(lv_tick_get()) / 255.0f; /* a 32-bit read, whole on the S3 from any task */
-    return LEDS_PULSE_FLOOR + (1.0f - LEDS_PULSE_FLOOR) * powf(opa, 2.2f);
+    const float bottom = powf(UI_PULSE_LOW / 255.0f, 2.2f);
+    float dip = (powf(opa, 2.2f) - bottom) / (1.0f - bottom); /* 1 at the pill's full, 0 at its lowest */
+    return LEDS_PULSE_LOW + (1.0f - LEDS_PULSE_LOW) * dip;
 }
 
 /* Sends the bands to the strip, pulsing ones at `light`. Lock held. */
@@ -129,7 +131,7 @@ static esp_err_t leds_handler(httpd_req_t *req) {
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
         httpd_query_key_value(query, "c", value, sizeof(value)) != ESP_OK) {
         httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "c=RRGGBB or c=RRGGBB,RRGGBB,RRGGBB is required, p=010 optional\n");
+        return httpd_resp_sendstr(req, "c=RRGGBB or c=RRGGBB,RRGGBB,RRGGBB is required, p=100 optional\n");
     }
     uint8_t next[LEDS][3];
     const char *p = value;

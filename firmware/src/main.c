@@ -67,12 +67,12 @@ static void backlight_timer(lv_timer_t *timer) {
 
 /* The optional LEDs, left to right as the header's figures: NEEDS INPUT, WORKING, DONE, each
  * lit in its state's colour while any session is in it, and pulsing as that state's pill does.
- * WORKING, which asks nothing of the person, is lit lowest; DONE a little below NEEDS INPUT.
+ * NEEDS INPUT is lit full; WORKING and DONE, which can wait, lower.
  * DONE lights only for a result with something left to do: a quiet (dimmed) row does not count.
  * Dark while the list is withdrawn. */
 static void show_leds(const ac_model_t *model) {
     static const ac_status_t BAND[3] = {AC_WAITING, AC_WORKING, AC_DONE};
-    static const uint8_t LEVEL[3] = {255, 160, 200}; /* of 255, as BAND */
+    static const uint8_t LEVEL[3] = {255, 160, 150}; /* of 255, as BAND */
     int count[3] = {model ? model->waiting : 0, model ? model->working : 0, ac_done_to_check(model)};
     uint32_t colours[3];
     uint8_t pulsing = 0;

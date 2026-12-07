@@ -124,12 +124,12 @@ script reports the rollback.
 Three WS2812B LEDs (a cut piece of strip) can mirror the header's three counts,
 NEEDS INPUT, WORKING and DONE from left to right: each lights in its state's
 colour, fully saturated, while that count is above zero. Each has its own level,
-by how much it asks of you: NEEDS INPUT at full brightness, DONE at 200/255 and
-WORKING, which needs nothing from you, at 160/255. The NEEDS INPUT light (on the
+by how much it asks of you: NEEDS INPUT at full brightness, WORKING, which needs
+nothing from you, at 160/255 and DONE at 150/255. The NEEDS INPUT light (on the
 left) pulses in step with its pill(s): the pills and the LED follow one clock, so
 they rise and fall together however late each began. It keeps the pill's period
-and ease but does not dip as deep, never below a quarter of its light (about 34 %
-at the bottom of the pulse, about 62 % on average), so it still reads as lit. The
+and ease but dips deeper, from full down to 5 % of its light at the bottom of the
+pulse (about 46 % on average), so the pulse is plain to see across the room. The
 DONE light only counts sessions that still have something for you to do. Wire the
 strip's data line to GPIO 6 (the `AD` pin of the board's Sensor header, the one
 GPIO the board leaves free) and power it from that header's 3V3 and GND; even at

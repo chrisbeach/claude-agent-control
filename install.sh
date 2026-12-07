@@ -369,10 +369,10 @@ install_hub() {
 
     if [ "$shown_here" = 1 ]; then
         local claude
-        claude="$(command -v claude 2>/dev/null || true)"
-        if [ -z "$claude" ] && [ -x "$HOME/.local/bin/claude" ]; then claude="$HOME/.local/bin/claude"; fi
+        # found as the probe finds it: the same list of places (PATH, the native installer, Homebrew, npm, nvm ...)
+        claude="$(cd "$HUB" && "$vpy" -c 'from agent_control.probe import find_claude; print(find_claude() or "")' 2>/dev/null || true)"
         if [ -z "$claude" ]; then
-            warn "The claude CLI is not on PATH or in ~/.local/bin here: install Claude Code, or this machine shows as OFF."
+            warn "The claude CLI is not on PATH or anywhere Claude Code installs it here: install Claude Code, or this machine shows as OFF."
         elif ! "$vpy" - "$claude" <<'PY'
 import json, subprocess, sys
 try:

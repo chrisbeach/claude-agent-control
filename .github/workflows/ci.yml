@@ -37,6 +37,8 @@ jobs:
         working-directory: hub
       - run: python -m pytest -q
         working-directory: hub
+      - name: The desktop helper's tests
+        run: python -m pytest -q desktop/tests
 
   settings-tests:
     name: Settings tests

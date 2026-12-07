@@ -165,3 +165,12 @@ def test_the_time_zone_can_be_given_and_is_checked():
     for bad in ("Europe/London; reboot", "A" * 64, 'GMT0"'):
         with pytest.raises(SettingsError, match="AGENT_CONTROL_TIMEZONE"):
             settings(TIMEZONE=bad)
+
+
+def test_an_empty_key_file_setting_means_the_default_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    key_file = tmp_path / ".config" / "agent-control" / "device_key"
+    key_file.parent.mkdir(parents=True)
+    key_file.write_text("the-default\n")
+    environ = {"AGENT_CONTROL_DEVICE_KEY_FILE": "", "AGENT_CONTROL_CLAUDE": ""}
+    assert Settings.from_env(environ, local_name=LOCAL_NAME).device_key == "the-default"

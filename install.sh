@@ -334,10 +334,11 @@ install_hub() {
     hosts="$(hub_setting AGENT_CONTROL_HOSTS)"
     if [ -z "$hosts" ]; then
         ok "Which machines' Claude Code sessions should the display show? This one is $THIS; name"
-        ok "any others as you would to ssh, separated by commas, in the order you want them shown."
+        ok "any others as you would to ssh, separated by commas, in the order you want them shown"
+        ok "(LABEL=target shows a machine under another name; a target of local is this one)."
         ask AC_HOSTS "Machines" "$THIS"
         hosts="$(printf '%s' "$AC_HOSTS" | tr -d ' ')"
-        case "$hosts" in *[!A-Za-z0-9._,@-]*) die "A machine name can only have letters, digits, dots, dashes and underscores: $hosts" ;; esac
+        case "$hosts" in *[!A-Za-z0-9._,@=-]*) die "A machine name can only have letters, digits, dots, dashes and underscores: $hosts" ;; esac
         hub_set AGENT_CONTROL_HOSTS "$hosts"
         ok "Set AGENT_CONTROL_HOSTS=$hosts in hub/.env"
     else
@@ -345,12 +346,12 @@ install_hub() {
     fi
 
     local shown_here=0
-    for host in $(printf '%s' "$hosts" | tr ',' ' '); do
-        if [ "$host" = "$THIS" ]; then
-            shown_here=1
-        else
-            others="$others $host"
-        fi
+    for host in $(printf '%s' "$hosts" | tr ',' ' '); do  # name, or LABEL=target as the hub reads it
+        case "$host" in
+            *=local|"$THIS") shown_here=1 ;;
+            *=*) others="$others ${host#*=}" ;;
+            *) others="$others $host" ;;
+        esac
     done
 
     if [ -n "$others" ]; then
@@ -706,8 +707,8 @@ case "$part" in
         do_hub=1
         if [ "$OS" = Darwin ]; then
             step "Agent Control"
-            ok "The hub belongs on a Linux machine that is always on: on a Mac it is untested, and"
-            ok "this script would not keep it running. The firmware can be flashed from here."
+            ok "The hub belongs on a machine that is always on. On a Mac it runs as a LaunchAgent,"
+            ok "so only while you are logged in there. The firmware can be flashed from here."
             confirm "Set up the hub on this Mac all the same?" n || do_hub=0
         fi
         do_firmware=1 ;;

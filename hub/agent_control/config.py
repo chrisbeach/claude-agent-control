@@ -202,7 +202,7 @@ def read_device_key(environ):
     key = environ.get(PREFIX + "DEVICE_KEY", "").strip()
     if key:
         return key
-    path = pathlib.Path(environ.get(PREFIX + "DEVICE_KEY_FILE", DEVICE_KEY_FILE)).expanduser()
+    path = pathlib.Path(environ.get(PREFIX + "DEVICE_KEY_FILE") or DEVICE_KEY_FILE).expanduser()  # empty: the default
     try:
         key = path.read_text().strip()
     except OSError as exc:

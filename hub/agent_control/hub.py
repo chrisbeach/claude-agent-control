@@ -41,8 +41,8 @@ PROBE_PATH = pathlib.Path(__file__).with_name("probe.py")
 MAX_WAIT_SECONDS = 50          # under any proxy's read timeout; the display asks for 25
 SWEEP_SECONDS = 2              # how often a host going quiet is noticed
 RESTART_MIN_SECONDS, RESTART_MAX_SECONDS = 2, 30
-# The probe's interpreter on another host: a venv holding the Agent SDK (titles) when bootstrap-host.sh made one.
-REMOTE_COMMAND = 'p="$HOME/.local/share/agent-control/venv/bin/python"; [ -x "$p" ] || p=python3; exec "$p" -u - --interval {interval}'
+# The probe on another host: its plain python3, reading the script from stdin.
+REMOTE_COMMAND = "exec python3 -u - --interval {interval}"
 # A tap on the display raises the session's terminal window on its own desktop, by running the configured focus
 # command (the host's own AGENT_CONTROL_FOCUS_COMMAND_<LABEL>, else AGENT_CONTROL_FOCUS_COMMAND) on the session's
 # host with {id} (the session id), {pid} (its process), {state} (its row's state, e.g. done) and {title} (its row's

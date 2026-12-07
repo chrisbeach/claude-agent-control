@@ -372,7 +372,7 @@ def test_a_labelled_host_is_probed_and_commanded_at_its_target_and_shown_under_i
     hub = asyncio.run(go())
     local, far, command = calls
     assert local[:2] == (sys.executable, "-u") and "ssh" not in local
-    assert far[0] == "ssh" and far[-2] == "alice@laptop.lan" and "--interval 3.0" in far[-1]
+    assert far[0] == "ssh" and far[-2:] == ("alice@laptop.lan", "exec python3 -u - --interval 3.0")
     assert command[0] == "ssh" and command[-2:] == ("alice@laptop.lan", "true")
     assert [h["name"] for h in hub.body["hosts"]] == ["DEVBOX", "LAPTOP"]
     assert remote.refusal("LAPTOP", "alice@laptop.lan", 255, "", "x") == "CANNOT REACH LAPTOP"

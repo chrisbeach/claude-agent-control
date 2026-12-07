@@ -13,9 +13,9 @@ CFLAGS = -O1 -g -std=gnu11 -Wall -Wno-unused-function -DLV_CONF_INCLUDE_SIMPLE \
          -I. -I$(LVGL_DIR) -I../shared -I$(CJSON_DIR) \
          -DSIM_TTF='"../shared/fonts/Antonio-Bold.ttf"'
 LVGL_SRC = $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
-SRC = sim_main.c ../shared/ui.c ../shared/fleet.c $(CJSON_DIR)/cJSON.c
+SRC = sim_main.c ../shared/ui.c ../shared/ui_rules.c ../shared/fleet.c $(CJSON_DIR)/cJSON.c
 OBJ = $(patsubst %.c,build/%.o,$(notdir $(SRC))) $(patsubst $(LVGL_DIR)/%.c,build/lvgl/%.o,$(LVGL_SRC))
-HEADERS = ../shared/ui.h ../shared/model.h ../shared/fleet.h lv_conf.h
+HEADERS = ../shared/ui.h ../shared/ui_rules.h ../shared/model.h ../shared/fleet.h lv_conf.h
 
 # Clone LVGL first, then make the binary in a second pass so LVGL's sources are found.
 all: | $(LVGL_DIR)

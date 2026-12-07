@@ -178,8 +178,6 @@ static int cap_centre(int font_px, int top, int height) { return top + (height -
 /* y for a label so its capitals start at `y` */
 static int cap_at(int font_px, int y) { return y - cap_top(font_px); }
 
-static int font_px(const lv_font_t *font) { return font == F15 ? 15 : font == F18 ? 18 : font == F20 ? 20 : font == F26 ? 26 : font == F34 ? 34 : 44; }
-
 static lv_obj_t *box(lv_obj_t *parent) {
     lv_obj_t *b = lv_obj_create(parent);
     lv_obj_remove_style_all(b);
@@ -224,16 +222,6 @@ static void set_hidden(lv_obj_t *obj, bool hidden) {
 }
 
 static int64_t now_s(void) { return W.have_model ? W.model.now + lv_tick_elaps(W.model_tick) / 1000 : 0; }
-
-/* Compact, to share the line under the pill with the session's cost: "0M", "34M", "2H4M", "1D4H", "3D". */
-static void format_elapsed(int64_t seconds, char *out, size_t n) {
-    if (seconds < 0) seconds = 0;
-    if (seconds < 3600) snprintf(out, n, "%dM", (int)(seconds / 60));
-    else if (seconds < 86400 && seconds % 3600 < 60) snprintf(out, n, "%dH", (int)(seconds / 3600));
-    else if (seconds < 86400) snprintf(out, n, "%dH%dM", (int)(seconds / 3600), (int)(seconds % 3600 / 60));
-    else if (seconds < 2 * 86400) snprintf(out, n, "1D%dH", (int)(seconds % 86400 / 3600));
-    else snprintf(out, n, "%dD", (int)(seconds / 86400));
-}
 
 static void format_clock(int64_t t, const char *fmt, char *out, size_t n) {
     time_t tt = (time_t)t;
@@ -650,14 +638,8 @@ static void style_row(lv_obj_t *row, bool tapped, uint32_t colour) {
 }
 
 static void state_duration(const ac_session_t *s, char *out, size_t n) {
-    if (s->since > 0) format_elapsed(now_s() - s->since, out, n);
+    if (s->since > 0) ui_format_elapsed(now_s() - s->since, out, n);
     else out[0] = '\0';
-}
-
-/* Under the title: what is left for the person to do, once the session has stopped; failing that, what it waits for. */
-static const char *sub_text(const ac_session_t *s) {
-    if (s->todo[0]) return s->todo;
-    return s->status == AC_WAITING ? s->detail : "";
 }
 
 /* Under the pill: how long the session has been in its state at the left, what it has spent at the right
@@ -683,8 +665,7 @@ static void update_list(void) {
         row_t *r = &W.rows[n++];
         r->session = i;
         uint32_t colour = STATUS[s->status].colour;
-        bool quiet = s->quiet || s->status == AC_WORKING || s->status == AC_RUNNING; /* nothing the person can do */
-        int bright = quiet ? QUIET_BRIGHTNESS : 100; /* the whole row */
+        int bright = ui_row_dimmed(s) ? QUIET_BRIGHTNESS : 100; /* the whole row */
         style_pill(r->pill, r->pill_text, s->status, bright);
         set_row_pulse(r, ui_status_pulses(s->status));
         bool glint = s->status == AC_WORKING;
@@ -706,7 +687,7 @@ static void update_list(void) {
         } else {
             bool todo = s->todo[0] && strcmp(s->todo, TODO_PENDING) != 0; /* an answer, not the hub still asking */
             lv_obj_set_style_text_color(r->sub, todo ? shade(C_PALE, bright) : shade(colour, SUB_BRIGHTNESS * bright / 100), 0);
-            set_text(r->sub, sub_text(s));
+            set_text(r->sub, ui_sub_text(s));
         }
         set_hidden(r->row, false);
     }
@@ -863,7 +844,6 @@ void ui_init(const void *ttf, size_t ttf_len) {
     F26 = lv_tiny_ttf_create_data_ex(ttf, ttf_len, 26, LV_FONT_KERNING_NORMAL, 96);
     F34 = lv_tiny_ttf_create_data_ex(ttf, ttf_len, 34, LV_FONT_KERNING_NORMAL, 64);
     F44 = lv_tiny_ttf_create_data_ex(ttf, ttf_len, 44, LV_FONT_KERNING_NORMAL, 32);
-    (void)font_px;
 
     W.sw = lv_display_get_horizontal_resolution(NULL);
     W.sh = lv_display_get_vertical_resolution(NULL);
@@ -916,14 +896,7 @@ uint8_t ui_pulse_opa(uint32_t ms) {
     return (uint8_t)(LV_OPA_COVER - (LV_OPA_COVER - UI_PULSE_LOW) * eased / LV_BEZIER_VAL_MAX);
 }
 
-bool ui_attention(void) {
-    if (!W.have_model || W.link != UI_LINK_OK) return false;
-    for (int i = 0; i < W.model.n_sessions; i++) {
-        ac_status_t s = W.model.sessions[i].status;
-        if (s == AC_WORKING || s == AC_WAITING || s == AC_RUNNING || s == AC_DONE || s == AC_FAILED) return true;
-    }
-    return false;
-}
+bool ui_attention(void) { return W.have_model && W.link == UI_LINK_OK && ac_wants_attention(&W.model); }
 
 void ui_tap_row(int row) {
     if (row < 0 || row >= W.n_rows) return;

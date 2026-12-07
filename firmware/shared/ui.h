@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "model.h"
+#include "ui_rules.h" /* ac_done_to_check and the rest: the screen's rules, LVGL-free */
 
 typedef enum {
     UI_LINK_WIFI,      /* joining Wi-Fi: detail = SSID */

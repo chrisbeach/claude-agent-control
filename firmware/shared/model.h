@@ -57,10 +57,3 @@ typedef struct {
     int n_sessions;
     ac_session_t sessions[AC_MAX_SESSIONS];
 } ac_model_t;
-
-/* DONE sessions with something left for the person to check: those not shown dimmed. */
-static inline int ac_done_to_check(const ac_model_t *m) {
-    int n = 0;
-    for (int i = 0; m && i < m->n_sessions; i++) n += m->sessions[i].status == AC_DONE && !m->sessions[i].quiet;
-    return n;
-}

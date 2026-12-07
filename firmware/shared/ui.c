@@ -49,7 +49,7 @@
 #define PLUS_MARGIN 12
 #define PLUS_BAR_L 26
 #define PLUS_BAR_T 6
-/* The header's three counts (WORKING, NEEDS INPUT, DONE, left to right) sit on the screen's centre line and 86 px
+/* The header's three counts (NEEDS INPUT, WORKING, DONE, left to right) sit on the screen's centre line and 86 px
  * (16.5 mm of glass) either side of it, so that three LEDs mounted above the screen at that spacing (leds.c) each light
  * over their own count. */
 #define LIGHT_PITCH 86
@@ -158,7 +158,7 @@ static struct {
 static lv_color_t C(uint32_t hex) { return lv_color_hex(hex); }
 
 /* the header's counts, left to right: the status each counts */
-static const ac_status_t COUNT_STATUS[3] = {AC_WORKING, AC_WAITING, AC_DONE};
+static const ac_status_t COUNT_STATUS[3] = {AC_WAITING, AC_WORKING, AC_DONE};
 
 static lv_color_t shade(uint32_t hex, int percent) {
     return lv_color_make((uint8_t)(((hex >> 16) & 0xFF) * percent / 100), (uint8_t)(((hex >> 8) & 0xFF) * percent / 100),
@@ -390,7 +390,7 @@ static void build_frame(lv_obj_t *scr) {
     lv_obj_set_pos(W.clock, VIEW_X, cap_at(34, HEAD_TOP));
     W.date = label(scr, F18, C_ROSE, "");
     lv_obj_set_pos(W.date, VIEW_X, cap_at(18, word_top));
-    static const char *const COUNT_WORD[3] = {"WORKING", "NEED INPUT", "DONE"};
+    static const char *const COUNT_WORD[3] = {"NEED INPUT", "WORKING", "DONE"}; /* as COUNT_STATUS */
     for (int i = 0; i < 3; i++) {
         int left = LIGHT_X(i) - LIGHT_PITCH / 2;
         W.count_fig[i] = label(scr, F34, STATUS[COUNT_STATUS[i]].colour, "");
@@ -462,7 +462,7 @@ static void update_frame(void) {
         set_hidden(W.count_lbl[i], !live);
     }
     if (live) {
-        const int counts[3] = {W.model.working, W.model.waiting, W.model.done};
+        const int counts[3] = {W.model.waiting, W.model.working, W.model.done}; /* as COUNT_STATUS */
         for (int i = 0; i < 3; i++) {
             snprintf(text, sizeof(text), "%d", counts[i]);
             set_text(W.count_fig[i], text);

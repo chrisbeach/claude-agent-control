@@ -1,7 +1,10 @@
 # Desktop renderer for the display's UI: the same ui.c and fleet.c as the firmware,
 # drawn by LVGL into a frame buffer and saved as PNGs. `make png` writes out/*.png;
 # `make gif` plays the README's demos through a simulated touch screen into out/*.gif.
-#   make check-lv-conf   lv_conf.h checked against ../sdkconfig.defaults
+#   make test        the shared code's own tests (test_shared.c, on answers the hub's
+#                    fleet.py writes), and lv_conf.h checked against ../sdkconfig.defaults
+#   make check-png   the screenshots' pixels checked against golden.sha256
+#   make golden      golden.sha256 written afresh, after a change that is meant to show
 # LVGL and cJSON are cloned at the versions the firmware is built with: LVGL at the one
 # ../src/idf_component.yml pins, cJSON at the release ESP-IDF 5.5.6 carries (the ESP32
 # platform platformio.ini pins). A clone left from an older pin is refused: delete it.
@@ -20,6 +23,9 @@ LVGL_SRC = $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
 SRC = sim_main.c ../shared/fleet.c ../shared/ui.c ../shared/ui_rules.c $(CJSON_DIR)/cJSON.c
 OBJ = $(patsubst %.c,build/%.o,$(notdir $(SRC))) $(patsubst $(LVGL_DIR)/%.c,build/lvgl/%.o,$(LVGL_SRC))
 HEADERS = $(wildcard ../shared/*.h) lv_conf.h
+# The tests need no LVGL; they run under the sanitizers, so an overrun fails them.
+TEST_CFLAGS = -O1 -g -std=gnu11 -Wall -Wextra -I../shared -I$(CJSON_DIR) -fsanitize=address,undefined -fno-sanitize-recover=all
+TEST_SRC = test_shared.c ../shared/fleet.c ../shared/ui_rules.c $(CJSON_DIR)/cJSON.c
 
 # The version a clone holds, from its header's MAJOR, MINOR and PATCH.
 version_of = $$(sed -nE 's/^\#define $(2)_(MAJOR|MINOR|PATCH) +([0-9]+).*/\2/p' $(1) | paste -sd. -)
@@ -57,16 +63,32 @@ build/cJSON.o: $(CJSON_DIR)/cJSON.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 
+build/test_shared: $(TEST_SRC) $(HEADERS)
+	@mkdir -p build
+	$(CC) $(TEST_CFLAGS) $(TEST_SRC) -o $@ -lm
+
 png: all
 	python3 render.py
 
 gif: all
 	python3 render.py --gif
 
+test: sources check-lv-conf
+	@$(MAKE) --no-print-directory build/test_shared
+	python3 test_fixtures.py build/fixtures
+	build/test_shared build/fixtures
+
 check-lv-conf: sources
 	python3 check_lv_conf.py lv_conf.h ../sdkconfig.defaults $(LVGL_DIR)/Kconfig
+
+# At the size and in the time zone the golden pixels were drawn in, whatever the environment says.
+check-png: all
+	SIM_SIZE= TZ=UTC0 python3 render.py --check golden.sha256
+
+golden: all
+	SIM_SIZE= TZ=UTC0 python3 render.py --golden golden.sha256
 
 clean:
 	rm -rf build out
 
-.PHONY: all sources png gif check-lv-conf clean
+.PHONY: all sources png gif test check-lv-conf check-png golden clean

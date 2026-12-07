@@ -10,10 +10,10 @@ qualifying purchases.</sub>
 
 ## What it shows
 
-- **Header**: the hub's clock and date; the number of sessions WORKING, needing
-  input and DONE, each drawn at 40% of its colour while it is zero; up to three ring
-  gauges for the Claude plan's allowance (when the hub has the figures), labelled
-  WEEK, FABLE and 5H by default and spaced to fit the widest label; AGENTS.
+- **Header**: the hub's clock and date; the number of sessions needing input,
+  WORKING and DONE (left to right), each drawn at 40% of its colour while it is
+  zero; up to three ring gauges for the Claude plan's allowance (when the hub has
+  the figures), labelled WEEK, FABLE and 5H by default and spaced to fit the widest label; AGENTS.
 - **List**: a row per session: a state pill, how long it has been in that state and
   its token cost; its title and machine; for a finished session, a line of what is
   left for you to do. Needs-input first (its pill pulses), then DONE, then working,
@@ -95,7 +95,7 @@ The board runs a small HTTP server on port 80, announced over mDNS as
 | `POST /ota` | Body = `firmware.bin`: written to the other slot, then the board reboots into it. |
 | `GET /screenshot` | The screen as LVGL draws it, raw RGB565, 800×480. `python3 sim/render.py --raw shot.raw shot.png` makes a PNG. |
 | `POST /tap?row=N`, `POST /tap?new=1` | What a finger on row N, or on the "+", does. These are real taps: a window comes forward, a session opens. |
-| `POST /leds?c=RRGGBB[,RRGGBB,RRGGBB][&p=010]` | Sets the optional LEDs (left first; `p` = which pulse) until the next answer from the hub. |
+| `POST /leds?c=RRGGBB[,RRGGBB,RRGGBB][&p=100]` | Sets the optional LEDs (left first; `p` = which pulse) until the next answer from the hub. |
 | `POST /screen?on=0`, `POST /screen?on=1` | Switches the panel off, or back on. Off: the backlight and the optional LEDs are dark whatever the sessions do, and a touch on the glass does nothing. On: the backlight goes back to its usual rule, lit for a minute first, as after a touch. Answers `on` or `off`; `GET /screen` only says which. |
 
 `/screen` is for a "screens off" button or script that darkens a room's monitors, so
@@ -121,9 +121,10 @@ script reports the rollback.
 
 ## Optional status LEDs
 
-Three WS2812B LEDs (a cut piece of strip) can mirror the header's three counts:
-each lights in its state's colour, fully saturated, while that count is above zero,
-and the NEEDS INPUT one pulses like its pill. The DONE light only counts sessions
+Three WS2812B LEDs (a cut piece of strip) can mirror the header's three counts,
+NEEDS INPUT, WORKING and DONE from left to right: each lights in its state's
+colour, fully saturated, while that count is above zero, and the NEEDS INPUT one
+(on the left) pulses like its pill. The DONE light only counts sessions
 that still have something for you to do. Wire the strip's data line to GPIO 6 (the
 `AD` pin of the board's Sensor header, the one GPIO the board leaves free) and power
 it from that header's 3V3 and GND; they run at full brightness, and as

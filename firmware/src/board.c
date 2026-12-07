@@ -1,6 +1,7 @@
 #include "board.h"
 
 #include "ac_settings.h"
+#include "boards/board_profile.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_attr.h"
@@ -17,37 +18,22 @@
 
 static const char *TAG = "board";
 
-/* Pin map from Waveshare's ESP-IDF demo (08_lvgl_Porting/waveshare_rgb_lcd_port.h). */
-#define PIN_I2C_SDA GPIO_NUM_8
-#define PIN_I2C_SCL GPIO_NUM_9
-#define PIN_TOUCH_INT GPIO_NUM_4
-#define PIN_LCD_VSYNC GPIO_NUM_3
-#define PIN_LCD_HSYNC GPIO_NUM_46
-#define PIN_LCD_DE GPIO_NUM_5
-#define PIN_LCD_PCLK GPIO_NUM_7
-/* B3..B7, G2..G7, R3..R7 */
-#define LCD_DATA_PINS {14, 38, 18, 17, 10, 39, 0, 45, 48, 47, 21, 1, 2, 42, 41, 40}
-
 /* AC_ROTATE_180=1 (secrets.ini `rotate_180`) turns the picture and the touch
  * coordinates upside down, for a board mounted with its USB sockets the other way. */
 
-#define LCD_PIXEL_CLOCK_HZ (16 * 1000 * 1000)
-#define LCD_BOUNCE_BUFFER_LINES 10
+#define H_RES ((int)BOARD.timings.h_res)
+#define V_RES ((int)BOARD.timings.v_res)
 
 /* CH422G: writing to address 0x24 sets the mode register (0x01 = all EXIO as push-pull
- * outputs); writing to 0x38 sets the eight output levels. */
+ * outputs); writing to 0x38 sets the eight output levels. Which line does what is the
+ * board's (BOARD.exio_*). */
 #define CH422G_ADDR_MODE 0x24
 #define CH422G_ADDR_OUT 0x38
 #define CH422G_MODE_OUTPUT 0x01
-#define EXIO_TOUCH_RESET (1 << 1)
-#define EXIO_BACKLIGHT (1 << 2)
-#define EXIO_LCD_RESET (1 << 3)
-#define EXIO_SD_CS (1 << 4)
-#define EXIO_USB_SEL (1 << 5) /* low selects USB on the shared pins */
 
 static i2c_master_bus_handle_t i2c_bus;
 static i2c_master_dev_handle_t ch422g_mode, ch422g_out;
-static uint8_t exio_levels = EXIO_TOUCH_RESET | EXIO_BACKLIGHT | EXIO_LCD_RESET | EXIO_SD_CS;
+static uint8_t exio_levels; /* set from BOARD in i2c_init */
 static esp_lcd_panel_handle_t panel;
 static esp_lcd_touch_handle_t touch;
 static lv_display_t *display;
@@ -65,8 +51,8 @@ static esp_err_t ch422g_set(uint8_t mask, bool high) {
 static esp_err_t i2c_init(void) {
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0,
-        .sda_io_num = PIN_I2C_SDA,
-        .scl_io_num = PIN_I2C_SCL,
+        .sda_io_num = BOARD.i2c_sda,
+        .scl_io_num = BOARD.i2c_scl,
         .clk_source = I2C_CLK_SRC_DEFAULT,
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
@@ -78,74 +64,68 @@ static esp_err_t i2c_init(void) {
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(i2c_bus, &mode_cfg, &ch422g_mode), TAG, "ch422g mode");
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(i2c_bus, &out_cfg, &ch422g_out), TAG, "ch422g out");
     ESP_RETURN_ON_ERROR(ch422g_write(ch422g_mode, CH422G_MODE_OUTPUT), TAG, "ch422g set output mode");
+    exio_levels = BOARD.exio_touch_reset | BOARD.exio_backlight | BOARD.exio_lcd_reset | BOARD.exio_sd_cs;
     return ESP_OK;
 }
 
 /* GT911 picks its I2C address at reset: INT held low -> 0x5D. */
 static esp_err_t touch_reset(void) {
-    gpio_config_t int_out = {.pin_bit_mask = 1ULL << PIN_TOUCH_INT, .mode = GPIO_MODE_OUTPUT};
+    gpio_config_t int_out = {.pin_bit_mask = 1ULL << BOARD.touch_int, .mode = GPIO_MODE_OUTPUT};
     ESP_RETURN_ON_ERROR(gpio_config(&int_out), TAG, "touch int gpio");
-    gpio_set_level(PIN_TOUCH_INT, 0);
-    ESP_RETURN_ON_ERROR(ch422g_set(EXIO_TOUCH_RESET, false), TAG, "touch reset low");
+    gpio_set_level(BOARD.touch_int, 0);
+    ESP_RETURN_ON_ERROR(ch422g_set(BOARD.exio_touch_reset, false), TAG, "touch reset low");
     vTaskDelay(pdMS_TO_TICKS(100));
-    ESP_RETURN_ON_ERROR(ch422g_set(EXIO_TOUCH_RESET, true), TAG, "touch reset high");
+    ESP_RETURN_ON_ERROR(ch422g_set(BOARD.exio_touch_reset, true), TAG, "touch reset high");
     vTaskDelay(pdMS_TO_TICKS(100));
-    gpio_set_level(PIN_TOUCH_INT, 1);
+    gpio_set_level(BOARD.touch_int, 1);
     vTaskDelay(pdMS_TO_TICKS(100));
-    gpio_config_t int_in = {.pin_bit_mask = 1ULL << PIN_TOUCH_INT, .mode = GPIO_MODE_INPUT};
+    gpio_config_t int_in = {.pin_bit_mask = 1ULL << BOARD.touch_int, .mode = GPIO_MODE_INPUT};
     ESP_RETURN_ON_ERROR(gpio_config(&int_in), TAG, "touch int input");
     return ESP_OK;
 }
 
 static esp_err_t panel_init(void) {
-    const int data_pins[16] = LCD_DATA_PINS;
     esp_lcd_rgb_panel_config_t cfg = {
         .clk_src = LCD_CLK_SRC_DEFAULT,
-        .timings = {
-            .pclk_hz = LCD_PIXEL_CLOCK_HZ,
-            .h_res = BOARD_LCD_H_RES,
-            .v_res = BOARD_LCD_V_RES,
-            .hsync_pulse_width = 4,
-            .hsync_back_porch = 8,
-            .hsync_front_porch = 8,
-            .vsync_pulse_width = 4,
-            .vsync_back_porch = 8,
-            .vsync_front_porch = 8,
-            .flags.pclk_active_neg = true,
-        },
+        .timings = BOARD.timings,
         .data_width = 16,
         .bits_per_pixel = 16,
         .num_fbs = 2,
-        .bounce_buffer_size_px = BOARD_LCD_H_RES * LCD_BOUNCE_BUFFER_LINES,
+        .bounce_buffer_size_px = H_RES * BOARD.bounce_buffer_lines,
         .dma_burst_size = 64,
-        .hsync_gpio_num = PIN_LCD_HSYNC,
-        .vsync_gpio_num = PIN_LCD_VSYNC,
-        .de_gpio_num = PIN_LCD_DE,
-        .pclk_gpio_num = PIN_LCD_PCLK,
+        .hsync_gpio_num = BOARD.lcd_hsync,
+        .vsync_gpio_num = BOARD.lcd_vsync,
+        .de_gpio_num = BOARD.lcd_de,
+        .pclk_gpio_num = BOARD.lcd_pclk,
         .disp_gpio_num = -1,
         .flags.fb_in_psram = true,
     };
-    for (int i = 0; i < 16; i++) cfg.data_gpio_nums[i] = data_pins[i];
+    for (int i = 0; i < 16; i++) cfg.data_gpio_nums[i] = BOARD.lcd_data[i];
     ESP_RETURN_ON_ERROR(esp_lcd_new_rgb_panel(&cfg, &panel), TAG, "rgb panel");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "panel init");
     return ESP_OK;
 }
 
 static esp_err_t touch_init(void) {
-    esp_lcd_panel_io_handle_t io;
-    esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
-    io_cfg.scl_speed_hz = 400000;
-    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(i2c_bus, &io_cfg, &io), TAG, "touch io");
+    switch (BOARD.touch) {
+    case BOARD_TOUCH_GT911: {
+        esp_lcd_panel_io_handle_t io;
+        esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
+        io_cfg.scl_speed_hz = 400000;
+        ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(i2c_bus, &io_cfg, &io), TAG, "touch io");
 
-    esp_lcd_touch_config_t cfg = {
-        .x_max = BOARD_LCD_H_RES,
-        .y_max = BOARD_LCD_V_RES,
-        .rst_gpio_num = GPIO_NUM_NC, /* reset is on the expander, done in touch_reset() */
-        .int_gpio_num = GPIO_NUM_NC,
-        .levels = {.reset = 0, .interrupt = 0},
-        .flags = {.swap_xy = 0, .mirror_x = AC_ROTATE_180, .mirror_y = AC_ROTATE_180},
-    };
-    return esp_lcd_touch_new_i2c_gt911(io, &cfg, &touch);
+        esp_lcd_touch_config_t cfg = {
+            .x_max = H_RES,
+            .y_max = V_RES,
+            .rst_gpio_num = GPIO_NUM_NC, /* reset is on the expander, done in touch_reset() */
+            .int_gpio_num = GPIO_NUM_NC,
+            .levels = {.reset = 0, .interrupt = 0},
+            .flags = {.swap_xy = 0, .mirror_x = AC_ROTATE_180, .mirror_y = AC_ROTATE_180},
+        };
+        return esp_lcd_touch_new_i2c_gt911(io, &cfg, &touch);
+    }
+    }
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 #if AC_ROTATE_180
@@ -170,8 +150,8 @@ static IRAM_ATTR bool on_frame_done(esp_lcd_panel_handle_t p, const esp_lcd_rgb_
 static void copy_rotated(uint16_t *fb, const lv_area_t *a) {
     int n = a->x2 - a->x1 + 1;
     for (int y = a->y1; y <= a->y2; y++) {
-        const uint16_t *src = canvas + y * BOARD_LCD_H_RES + a->x1;
-        uint16_t *dst = fb + (BOARD_LCD_V_RES - 1 - y) * BOARD_LCD_H_RES + (BOARD_LCD_H_RES - 1 - a->x1);
+        const uint16_t *src = canvas + y * H_RES + a->x1;
+        uint16_t *dst = fb + (V_RES - 1 - y) * H_RES + (H_RES - 1 - a->x1);
         for (int i = 0; i < n; i++) *dst-- = *src++;
     }
 }
@@ -196,7 +176,7 @@ static void rotated_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px
         lv_area_t todo = frame_dirty;
         if (prev_has_dirty) area_join(&todo, &prev_dirty);
         copy_rotated(panel_fbs[back_fb], &todo);
-        esp_lcd_panel_draw_bitmap(panel, 0, 0, BOARD_LCD_H_RES, BOARD_LCD_V_RES, panel_fbs[back_fb]);
+        esp_lcd_panel_draw_bitmap(panel, 0, 0, H_RES, V_RES, panel_fbs[back_fb]);
         /* Wait until the panel has finished with the buffer it was showing. */
         xSemaphoreTake(frame_done, 0);
         xSemaphoreTake(frame_done, portMAX_DELAY);
@@ -213,7 +193,7 @@ static void wake_lvgl_task(lv_event_t *e) {
 }
 
 static lv_display_t *add_rotated_display(void) {
-    size_t bytes = BOARD_LCD_H_RES * BOARD_LCD_V_RES * sizeof(uint16_t);
+    size_t bytes = H_RES * V_RES * sizeof(uint16_t);
     canvas = heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM);
     frame_done = xSemaphoreCreateBinary();
     if (!canvas || !frame_done) return NULL;
@@ -222,7 +202,7 @@ static lv_display_t *add_rotated_display(void) {
     if (esp_lcd_rgb_panel_register_event_callbacks(panel, &cbs, frame_done) != ESP_OK) return NULL;
 
     lvgl_port_lock(0);
-    lv_display_t *disp = lv_display_create(BOARD_LCD_H_RES, BOARD_LCD_V_RES);
+    lv_display_t *disp = lv_display_create(H_RES, V_RES);
     if (disp) {
         lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
         lv_display_set_buffers(disp, canvas, NULL, bytes, LV_DISPLAY_RENDER_MODE_DIRECT);
@@ -237,10 +217,10 @@ static lv_display_t *add_direct_display(void) {
     /* Direct mode on the panel's own two PSRAM frame buffers: no tearing, no copy. */
     lvgl_port_display_cfg_t disp_cfg = {
         .panel_handle = panel,
-        .buffer_size = BOARD_LCD_H_RES * BOARD_LCD_V_RES,
+        .buffer_size = H_RES * V_RES,
         .double_buffer = true,
-        .hres = BOARD_LCD_H_RES,
-        .vres = BOARD_LCD_V_RES,
+        .hres = H_RES,
+        .vres = V_RES,
         .monochrome = false,
         .color_format = LV_COLOR_FORMAT_RGB565,
         .rotation = {.swap_xy = false, .mirror_x = false, .mirror_y = false},
@@ -274,7 +254,7 @@ static esp_err_t lvgl_init(void) {
 esp_err_t board_init(void) {
     ESP_RETURN_ON_ERROR(i2c_init(), TAG, "i2c");
     /* Backlight off until the first screen is drawn, so there is no white flash. */
-    ESP_RETURN_ON_ERROR(ch422g_set(EXIO_BACKLIGHT, false), TAG, "backlight");
+    ESP_RETURN_ON_ERROR(ch422g_set(BOARD.exio_backlight, false), TAG, "backlight");
     ESP_RETURN_ON_ERROR(touch_reset(), TAG, "touch reset");
     ESP_RETURN_ON_ERROR(panel_init(), TAG, "panel");
     /* A touch panel that does not answer (its ribbon cable knocked loose, say) must not
@@ -284,7 +264,7 @@ esp_err_t board_init(void) {
         touch = NULL;
     }
     ESP_RETURN_ON_ERROR(lvgl_init(), TAG, "lvgl");
-    ESP_LOGI(TAG, "display ready%s", touch ? "" : " (no touch)");
+    ESP_LOGI(TAG, "%s: %dx%d display ready%s", BOARD.name, H_RES, V_RES, touch ? "" : " (no touch)");
     return ESP_OK;
 }
 
@@ -295,7 +275,7 @@ bool board_touch_available(void) {
 }
 
 esp_err_t board_backlight(bool on) {
-    esp_err_t err = ch422g_set(EXIO_BACKLIGHT, on);
+    esp_err_t err = ch422g_set(BOARD.exio_backlight, on);
     if (err == ESP_OK) backlight_lit = on;
     return err;
 }

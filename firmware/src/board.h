@@ -1,13 +1,12 @@
-/* Waveshare ESP32-S3-Touch-LCD-7: 800x480 RGB panel, GT911 touch, CH422G IO expander. */
+/* The board: an RGB panel, its touch controller and its IO expander, as the profile in
+ * boards/ that platformio.ini's env picks describes them. The display's size is LVGL's to
+ * tell (lv_display_get_horizontal_resolution(board_display()) and _vertical_). */
 #pragma once
 
 #include <stdbool.h>
 
 #include "esp_err.h"
 #include "lvgl.h"
-
-#define BOARD_LCD_H_RES 800
-#define BOARD_LCD_V_RES 480
 
 /* Brings up I2C, the expander, the panel, touch and the LVGL port task. A touch
  * controller that does not answer is logged and skipped, not fatal. */

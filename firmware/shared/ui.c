@@ -8,14 +8,14 @@
 
 #include "lvgl.h"
 
-/* ---- geometry (800x480) --------------------------------------------------
+/* ---- geometry ---------------------------------------------------------------
  * Two frames whose elbows converge on the left, the classic LCARS double elbow. The upper
  * frame's leg comes down from the top edge and turns right into a bar under the header (clock,
  * the three counts, the screen's name); a gap; the lower frame's bar turns down into the leg of
  * host blocks beside the session list. Outer corners round at about half the leg's width,
  * inner corners tight, bars kept thin to leave room for the list. */
-#define SW 800
-#define SH 480
+#define SW (W.sw) /* the display's size, read at ui_init; the figures here were laid out at 800x480 */
+#define SH (W.sh)
 #define BAR 10 /* the elbows' horizontal bars; must stay >= R_IN so the bite's far corners clip */
 #define LEG 96
 #define GAP 4
@@ -51,7 +51,8 @@
 #define PLUS_BAR_T 6
 /* The header's three counts (NEEDS INPUT, WORKING, DONE, left to right) sit on the screen's centre line and 86 px
  * (16.5 mm of glass) either side of it, so that three LEDs mounted above the screen at that spacing (leds.c) each light
- * over their own count. */
+ * over their own count. Unlike the rest of the layout it is a length on the glass, not a share of the screen: a panel
+ * with another pixel pitch needs its own figure here, whatever its size. */
 #define LIGHT_PITCH 86
 #define LIGHT_X(i) (SW / 2 + ((i) - 1) * LIGHT_PITCH)
 #define COUNT_GAP 5 /* between a count's figure and its word */
@@ -122,6 +123,7 @@ typedef struct {
 } note_t;
 
 static struct {
+    int32_t sw, sh; /* SW, SH */
     ac_model_t model;
     bool have_model;
     uint32_t model_tick; /* lv_tick_get() when the model arrived */
@@ -863,6 +865,8 @@ void ui_init(const void *ttf, size_t ttf_len) {
     F44 = lv_tiny_ttf_create_data_ex(ttf, ttf_len, 44, LV_FONT_KERNING_NORMAL, 32);
     (void)font_px;
 
+    W.sw = lv_display_get_horizontal_resolution(NULL);
+    W.sh = lv_display_get_vertical_resolution(NULL);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(scr, C(C_BLACK), 0);

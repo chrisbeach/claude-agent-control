@@ -1,9 +1,9 @@
 /* Headless renderer: draws the UI once into an RGB565 buffer and writes it raw.
- *   sim <fixture.json | wifi | fetching | lost | error> <none | tap:ROW | raised:ROW | refused:ROW | new | new-opened | new-refused | filter:HOST | scroll:PX> <out.raw>
- * render.py turns the raw frame into PNGs.
+ *   sim WxH <fixture.json | wifi | fetching | lost | error> <none | tap:ROW | raised:ROW | refused:ROW | new | new-opened | new-refused | filter:HOST | scroll:PX> <out.raw>
+ * WxH is the screen's size: render.py has it (SIM_SIZE), and turns the raw frame into PNGs.
  *
  * Or plays a demo through a simulated touch screen, for the README's animations:
- *   sim <fixture.json> play:STEP;STEP;... <out.raw>
+ *   sim WxH <fixture.json> play:STEP;STEP;... <out.raw>
  * writes a frame every FRAME_MS, one after another, and prints a line per touch:
  *   touch <first frame> <last frame> <x> <y>     (the finger is down on those frames)
  * Steps: wait:MS | tap:row:N | tap:host:NAME | tap:plus | raised | refused | opened.
@@ -19,14 +19,13 @@
 #include "lvgl.h"
 #include "ui.h"
 
-#define W 800
-#define H 480
-
 #define FRAME_MS 40
 #define TAP_FRAMES 4 /* how long a finger stays down: a click to LVGL, long enough to see */
 #define NEW_OPENED "NEW SESSION OPENED ON DEVBOX" /* the hub's answer to the "+" */
 
-static uint16_t frame[W * H];
+static int32_t width, height;
+static uint16_t *frame; /* width x height */
+static size_t frame_bytes;
 static uint32_t fake_ms;
 static FILE *frames_out; /* play: every frame goes here */
 static int n_frames;
@@ -37,7 +36,7 @@ static uint32_t tick_cb(void) { return fake_ms; }
 
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
     (void)area; /* full render mode: px_map is the whole frame */
-    memcpy(frame, px_map, sizeof(frame));
+    memcpy(frame, px_map, frame_bytes);
     lv_display_flush_ready(disp);
 }
 
@@ -66,7 +65,7 @@ static void pump(int frames) {
         fake_ms += FRAME_MS;
         lv_timer_handler();
         if (frames_out) {
-            fwrite(frame, sizeof(frame), 1, frames_out);
+            fwrite(frame, frame_bytes, 1, frames_out);
             n_frames++;
         }
     }
@@ -183,19 +182,22 @@ static void play(char *steps) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) {
-        fprintf(stderr, "usage: %s <fixture|state> <none|tap:ROW|raised:ROW|refused:ROW|new|new-opened|new-refused|filter:HOST|scroll:PX|play:STEPS> <out.raw>\n", argv[0]);
+    if (argc != 5 || sscanf(argv[1], "%dx%d", &width, &height) != 2 || width <= 0 || height <= 0) {
+        fprintf(stderr, "usage: %s WxH <fixture|state> <none|tap:ROW|raised:ROW|refused:ROW|new|new-opened|new-refused|filter:HOST|scroll:PX|play:STEPS> <out.raw>\n", argv[0]);
         return 2;
     }
-    const char *what = argv[1], *action = argv[2];
+    const char *what = argv[2], *action = argv[3], *out_path = argv[4];
     if (!getenv("TZ")) setenv("TZ", "UTC0", 1); /* the firmware takes its zone from secrets.ini; here, TZ=... make png */
     tzset();
 
     lv_init();
     lv_tick_set_cb(tick_cb);
-    lv_display_t *disp = lv_display_create(W, H);
-    static uint16_t draw_buf[W * H];
-    lv_display_set_buffers(disp, draw_buf, NULL, sizeof(draw_buf), LV_DISPLAY_RENDER_MODE_FULL);
+    frame_bytes = (size_t)width * height * sizeof(uint16_t);
+    frame = calloc(1, frame_bytes);
+    uint16_t *draw_buf = calloc(1, frame_bytes);
+    if (!frame || !draw_buf) return 1;
+    lv_display_t *disp = lv_display_create(width, height);
+    lv_display_set_buffers(disp, draw_buf, NULL, frame_bytes, LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(disp, flush_cb);
 
@@ -214,9 +216,9 @@ int main(int argc, char **argv) {
         if (error) ui_set_link(UI_LINK_ERROR, "WRONG DEVICE KEY");
     }
     if (strncmp(action, "play:", 5) == 0) {
-        frames_out = fopen(argv[3], "wb");
+        frames_out = fopen(out_path, "wb");
         if (!frames_out) {
-            perror(argv[3]);
+            perror(out_path);
             return 1;
         }
         ui_set_focus_handler(sim_focus);
@@ -241,12 +243,12 @@ int main(int argc, char **argv) {
     pump(5); /* settled, and the pulsing pills are still near full brightness */
     if (getenv("SIM_EXTRA_FRAMES")) pump(atoi(getenv("SIM_EXTRA_FRAMES"))); /* to look at an animation part-way */
 
-    FILE *out = fopen(argv[3], "wb");
+    FILE *out = fopen(out_path, "wb");
     if (!out) {
-        perror(argv[3]);
+        perror(out_path);
         return 1;
     }
-    fwrite(frame, sizeof(frame), 1, out);
+    fwrite(frame, frame_bytes, 1, out);
     fclose(out);
     printf("backlight %s\n", ui_attention() ? "held on" : "free to go dark"); /* what the firmware's backlight timer would be told */
     return 0;

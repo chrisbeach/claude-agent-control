@@ -19,7 +19,8 @@ typedef enum {
     UI_LINK_ERROR,     /* the hub answered with an error: detail = its message */
 } ui_link_t;
 
-/* `ttf` is Antonio Bold, the one face on the screen. */
+/* `ttf` is Antonio Bold, the one face on the screen. The screen is laid out to the size of
+ * LVGL's default display, so that display must exist first. */
 void ui_init(const void *ttf, size_t ttf_len);
 
 /* Takes a copy. The model's `now` becomes the screen's clock, carried forward by LVGL ticks. */

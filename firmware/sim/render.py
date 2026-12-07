@@ -2,7 +2,11 @@
 """Renders every scene to out/*.png plus a side-by-side sheet. Run via `make png`.
 `render.py --gif` plays the demos through the simulator's touch screen instead and saves each as
 out/<demo>.gif, a circle marking where the finger touched. Run via `make gif`.
-`render.py --raw FILE OUT.png` converts one raw RGB565 frame instead (a device /screenshot)."""
+`render.py --raw FILE OUT.png` converts one raw RGB565 frame instead (a device /screenshot).
+The screen's size is SIM_SIZE=WIDTHxHEIGHT in the environment, else the 800x480 of the board the
+README shows (../src/boards/waveshare_esp32s3_touch_lcd_7.h): for drawing the UI at another board's
+size, and for --raw on another board's /screenshot."""
+import os
 import pathlib
 import subprocess
 import sys
@@ -11,7 +15,8 @@ from PIL import Image, ImageDraw
 
 HERE = pathlib.Path(__file__).parent
 OUT = HERE / "out"
-W, H = 800, 480
+SIZE = os.environ.get("SIM_SIZE", "800x480")
+W, H = (int(n) for n in SIZE.split("x"))
 # scene -> (fixture or link state, action)
 SCENES = {
     "calm": ("fixtures/fleet_calm.json", "none"),
@@ -61,7 +66,7 @@ def rgb565_to_image(raw: bytes) -> Image.Image:
 def render(scene: str) -> Image.Image:
     what, action = SCENES[scene]
     raw = OUT / f"{scene}.raw"
-    subprocess.run([str(HERE / "build/sim"), what, action, str(raw)], check=True, cwd=HERE, stdout=subprocess.DEVNULL)
+    subprocess.run([str(HERE / "build/sim"), SIZE, what, action, str(raw)], check=True, cwd=HERE, stdout=subprocess.DEVNULL)
     img = rgb565_to_image(raw.read_bytes())
     raw.unlink()
     return img
@@ -71,7 +76,7 @@ def play(demo: str) -> tuple[list[Image.Image], list[tuple[int, int, int, int]]]
     """The demo's frames, and its touches as (first frame, last frame, x, y)."""
     fixture, steps = DEMOS[demo]
     raw = OUT / f"{demo}.raw"
-    run = subprocess.run([str(HERE / "build/sim"), fixture, "play:" + steps, str(raw)],
+    run = subprocess.run([str(HERE / "build/sim"), SIZE, fixture, "play:" + steps, str(raw)],
                          check=True, cwd=HERE, capture_output=True, text=True)
     data = raw.read_bytes()
     raw.unlink()

@@ -44,7 +44,7 @@ static char *dump(const ac_model_t *m) {
     static char out[64 * 1024];
     size_t n = 0;
 #define OUT(...) n += (size_t)snprintf(out + n, sizeof(out) - n, __VA_ARGS__)
-    OUT("rev=%s\nnow=%lld\ncounts=%d %d %d\n", m->rev, (long long)m->now, m->working, m->waiting, m->done);
+    OUT("rev=%s\nnow=%lld\ntz=%s\ncounts=%d %d %d\n", m->rev, (long long)m->now, m->tz, m->working, m->waiting, m->done);
     for (int i = 0; i < m->n_usage; i++) OUT("usage.%d=%s %d\n", i, m->usage[i].label, m->usage[i].percent);
     for (int i = 0; i < m->n_hosts; i++) {
         const ac_host_t *h = &m->hosts[i];
@@ -211,6 +211,23 @@ static void test_wrong_types(void) {
     CHECK_STR(model.usage[0].label, "5H");
 }
 
+static void test_time_zone(void) {
+    char err[64], json[256], tz[80];
+    CHECK(parse("{\"now\": 1, \"tz\": \"CET-1CEST,M3.5.0,M10.5.0/3\", \"counts\": {}, \"hosts\": [], \"sessions\": []}", err, sizeof(err)));
+    CHECK_STR(model.tz, "CET-1CEST,M3.5.0,M10.5.0/3");
+    CHECK(parse("{\"now\": 1, \"tz\": 0, \"counts\": {}, \"hosts\": [], \"sessions\": []}", err, sizeof(err)));
+    CHECK_STR(model.tz, "");
+    memset(tz, 'A', sizeof(model.tz)); /* one longer than fits: left out, not cut into another zone */
+    tz[sizeof(model.tz)] = '\0';
+    snprintf(json, sizeof(json), "{\"now\": 1, \"tz\": \"%s\", \"counts\": {}, \"hosts\": [], \"sessions\": []}", tz);
+    CHECK(parse(json, err, sizeof(err)));
+    CHECK_STR(model.tz, "");
+    tz[sizeof(model.tz) - 1] = '\0';
+    snprintf(json, sizeof(json), "{\"now\": 1, \"tz\": \"%s\", \"counts\": {}, \"hosts\": [], \"sessions\": []}", tz);
+    CHECK(parse(json, err, sizeof(err)));
+    CHECK_STR(model.tz, tz);
+}
+
 /* ---- ui_rules.c ---------------------------------------------------------------- */
 
 static ac_session_t make_session(ac_status_t status, bool quiet, const char *detail, const char *todo) {
@@ -299,6 +316,7 @@ int main(int argc, char **argv) {
     test_unknown_status();
     test_over_long();
     test_wrong_types();
+    test_time_zone();
     test_attention();
     test_done_to_check();
     test_dimmed();

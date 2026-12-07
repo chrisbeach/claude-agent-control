@@ -48,6 +48,8 @@ bool ac_fleet_parse(const char *json, size_t len, ac_model_t *out, char *err, si
     }
     copy_string(out->rev, sizeof(out->rev), get(root, "rev"));
     out->now = epoch(get(root, "now"));
+    const cJSON *tz = get(root, "tz"); /* one cut short would be another zone: one that does not fit is left out */
+    if (cJSON_IsString(tz) && strlen(tz->valuestring) < sizeof(out->tz)) copy_string(out->tz, sizeof(out->tz), tz);
     out->working = number(get(counts, "working"), 0);
     out->waiting = number(get(counts, "waiting"), 0);
     out->done = number(get(counts, "done"), 0);

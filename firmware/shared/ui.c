@@ -151,6 +151,7 @@ static struct {
     int n_rows;
     lv_obj_t *message, *message_title, *message_detail;
     lv_obj_t *plus, *plus_note;
+    lv_timer_t *pulse_timer; /* redraws the pulsing pills; paused while none pulses */
 } W;
 
 /* ---- small helpers -------------------------------------------------------- */
@@ -276,6 +277,29 @@ static void pulse(lv_obj_t *obj, lv_anim_exec_xcb_t exec, bool on) {
 }
 
 static void set_pulse(lv_obj_t *obj, bool on) { pulse(obj, anim_bg_opa, on); }
+
+/* The NEEDS INPUT pills: not an animation each, which would keep the phase of when its row began
+ * pulsing, but one timer setting them all from ui_pulse_opa(), the clock the LED reads too. */
+#define PULSE_FRAME_MS 20
+
+static void pulse_rows(lv_timer_t *timer) {
+    lv_opa_t opa = ui_pulse_opa(lv_tick_get());
+    bool any = false;
+    for (int i = 0; i < AC_MAX_SESSIONS; i++) {
+        if (!W.rows[i].pulsing) continue;
+        lv_obj_set_style_bg_opa(W.rows[i].pill, opa, 0);
+        any = true;
+    }
+    if (!any) lv_timer_pause(timer);
+}
+
+/* After style_pill: a pulsing pill takes the pulse's opacity now, not full until the next frame. */
+static void set_row_pulse(row_t *r, bool on) {
+    r->pulsing = on;
+    if (!on) return;
+    lv_obj_set_style_bg_opa(r->pill, ui_pulse_opa(lv_tick_get()), 0);
+    lv_timer_resume(W.pulse_timer);
+}
 
 static void anim_x(void *obj, int32_t v) { lv_obj_set_x(obj, v); }
 
@@ -660,11 +684,7 @@ static void update_list(void) {
         bool quiet = s->quiet || s->status == AC_WORKING || s->status == AC_RUNNING; /* nothing the person can do */
         int bright = quiet ? QUIET_BRIGHTNESS : 100; /* the whole row */
         style_pill(r->pill, r->pill_text, s->status, bright);
-        bool pulse = ui_status_pulses(s->status);
-        if (pulse != r->pulsing) {
-            set_pulse(r->pill, pulse);
-            r->pulsing = pulse;
-        }
+        set_row_pulse(r, ui_status_pulses(s->status));
         bool glint = s->status == AC_WORKING;
         if (glint != r->glinting) {
             set_glint(r->glint, glint);
@@ -690,10 +710,7 @@ static void update_list(void) {
     }
     for (int i = n; i < AC_MAX_SESSIONS; i++) {
         row_t *r = &W.rows[i];
-        if (r->pulsing) {
-            set_pulse(r->pill, false);
-            r->pulsing = false;
-        }
+        set_row_pulse(r, false);
         if (r->glinting) {
             set_glint(r->glint, false);
             r->glinting = false;
@@ -853,6 +870,8 @@ void ui_init(const void *ttf, size_t ttf_len) {
 
     W.link = UI_LINK_WIFI;
     W.last_minute = -1;
+    W.pulse_timer = lv_timer_create(pulse_rows, PULSE_FRAME_MS, NULL);
+    lv_timer_pause(W.pulse_timer);
     build_frame(scr);
     build_list(scr);
     build_message(scr);
@@ -884,6 +903,14 @@ void ui_set_link(ui_link_t link, const char *detail) {
 uint32_t ui_status_colour(ac_status_t status) { return STATUS[status].colour; }
 
 bool ui_status_pulses(ac_status_t status) { return status == AC_WAITING; }
+
+uint8_t ui_pulse_opa(uint32_t ms) {
+    uint32_t t = ms % (2 * UI_PULSE_MS); /* down, then back up */
+    if (t >= UI_PULSE_MS) t = 2 * UI_PULSE_MS - t;
+    int32_t eased = lv_cubic_bezier((int32_t)(t * LV_BEZIER_VAL_MAX / UI_PULSE_MS), LV_BEZIER_VAL_FLOAT(0.42), 0,
+                                    LV_BEZIER_VAL_FLOAT(0.58), LV_BEZIER_VAL_MAX); /* lv_anim_path_ease_in_out's */
+    return (uint8_t)(LV_OPA_COVER - (LV_OPA_COVER - UI_PULSE_LOW) * eased / LV_BEZIER_VAL_MAX);
+}
 
 bool ui_attention(void) {
     if (!W.have_model || W.link != UI_LINK_OK) return false;

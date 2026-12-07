@@ -4,9 +4,9 @@
  * is sent black so none stays lit from power-up. LED 0 is the left band, unless AC_LEDS_REVERSED
  * (secrets.ini `leds_reversed`) says the strip was fitted from the other end.
  *
- * A band whose state's pill pulses (NEEDS INPUT) pulses the same way: the pill's period and ease (ui.h),
- * not quite as deep (LEDS_PULSE_FLOOR), redrawn every FRAME_MS by a task that sleeps while nothing pulses. The pulse starts
- * at full brightness when the band starts pulsing, as the pill does on the same fleet answer.
+ * A band whose state's pill pulses (NEEDS INPUT) pulses with it: the pill's own clock (ui_pulse_opa), so
+ * in step with the screen, not quite as deep (LEDS_PULSE_FLOOR), redrawn every FRAME_MS by a task that
+ * sleeps while nothing pulses.
  *
  * POST /leds?c=RRGGBB            all bands one colour
  * POST /leds?c=RRGGBB,RRGGBB,... one colour per band, left band first
@@ -25,12 +25,11 @@
 
 #include "ac_settings.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "led_strip.h"
-#include "lvgl.h" /* lv_cubic_bezier: the pill's own ease */
+#include "lvgl.h" /* lv_tick_get: the pulse's clock */
 #include "ota.h"
 #include "ui.h"
 
@@ -49,21 +48,17 @@ static SemaphoreHandle_t lock; /* rgb, pulsing and the strip: the fetch task, th
 static TaskHandle_t pulser;
 static uint8_t rgb[LEDS][3] = {{160, 110, 50}, {160, 110, 50}, {160, 110, 50}}; /* per band, left first; warm white at boot, already scaled */
 static uint8_t pulsing;       /* bit b: band b pulses */
-static int64_t pulse_from_us; /* when the bands started pulsing: the pulse's phase */
 static esp_err_t last_err = ESP_OK;
 static bool dark;             /* leds_dark(): every band black, its colour kept for when the screen is back on */
 
 static uint8_t scaled(uint32_t channel) { return (uint8_t)(channel * LEDS_CAP / 255); }
 
-/* How much of a pulsing band's light shows `now_us` into its pulse, 0..1. The pill's opacity goes
- * 255 → UI_PULSE_LOW → 255 on the pill's ease-in-out. The screen blends that opacity in sRGB, while
- * an LED's light is linear, so opacity^2.2 dips as deep to the eye (96/255 → 12 %); the band lifts that
- * dip by LEDS_PULSE_FLOOR. */
-static float pulse_light(int64_t now_us) {
-    int32_t ms = (int32_t)((now_us - pulse_from_us) / 1000 % (2 * UI_PULSE_MS));
-    int32_t t = (ms < UI_PULSE_MS ? ms : 2 * UI_PULSE_MS - ms) * LV_BEZIER_VAL_MAX / UI_PULSE_MS;
-    int32_t eased = lv_cubic_bezier(t, LV_BEZIER_VAL_FLOAT(0.42), 0, LV_BEZIER_VAL_FLOAT(0.58), LV_BEZIER_VAL_MAX);
-    float opa = (255.0f - (255 - UI_PULSE_LOW) * (float)eased / LV_BEZIER_VAL_MAX) / 255.0f;
+/* How much of a pulsing band's light shows now, 0..1: the pulsing pills' opacity this moment, from the
+ * same clock (ui_pulse_opa on LVGL's tick). The screen blends that opacity in sRGB, while an LED's light
+ * is linear, so opacity^2.2 dips as deep to the eye (96/255 → 12 %); the band lifts that dip by
+ * LEDS_PULSE_FLOOR. */
+static float pulse_light(void) {
+    float opa = ui_pulse_opa(lv_tick_get()) / 255.0f; /* a 32-bit read, whole on the S3 from any task */
     return LEDS_PULSE_FLOOR + (1.0f - LEDS_PULSE_FLOOR) * powf(opa, 2.2f);
 }
 
@@ -94,11 +89,9 @@ static void apply(const uint8_t next[LEDS][3], uint8_t pulse) {
         xSemaphoreGive(lock);
         return;
     }
-    int64_t now = esp_timer_get_time();
-    if (pulse && !pulsing) pulse_from_us = now; /* from full brightness, as the pill */
     memcpy(rgb, next, sizeof(rgb));
     pulsing = pulse;
-    show_locked(pulse ? pulse_light(now) : 1.0f);
+    show_locked(pulse ? pulse_light() : 1.0f);
     xSemaphoreGive(lock);
     if (pulse && pulser) xTaskNotifyGive(pulser);
 }
@@ -107,7 +100,7 @@ static void pulse_task(void *arg) {
     for (;;) {
         xSemaphoreTake(lock, portMAX_DELAY);
         bool on = pulsing != 0 && !dark;
-        if (on) show_locked(pulse_light(esp_timer_get_time()));
+        if (on) show_locked(pulse_light());
         xSemaphoreGive(lock);
         if (on) vTaskDelay(pdMS_TO_TICKS(FRAME_MS));
         else ulTaskNotifyTake(pdTRUE, portMAX_DELAY); /* until apply() starts a pulse */
@@ -169,7 +162,7 @@ void leds_dark(bool on) {
     if (!lock) return;
     xSemaphoreTake(lock, portMAX_DELAY);
     dark = on;
-    show_locked(pulsing ? pulse_light(esp_timer_get_time()) : 1.0f);
+    show_locked(pulsing ? pulse_light() : 1.0f);
     xSemaphoreGive(lock);
     if (!on && pulser) xTaskNotifyGive(pulser); /* a pulse that was held dark goes on */
 }

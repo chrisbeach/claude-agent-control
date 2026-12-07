@@ -40,6 +40,10 @@ uint32_t ui_status_colour(ac_status_t status);
 #define UI_PULSE_LOW 96 /* of 255 */
 bool ui_status_pulses(ac_status_t status);
 
+/* The pulse's opacity at LVGL tick `ms` (lv_tick_get()). Every pulsing pill and the LED (leds.c) read
+ * this one clock, so they rise and fall together however late each began. Pure: safe from any task. */
+uint8_t ui_pulse_opa(uint32_t ms);
+
 /* A tap on a session highlights its row and asks for its window to be raised:
  * `handler` gets the session's key, in LVGL's context, so it must only queue the
  * request. The answer comes back through ui_set_focus_result and is printed in

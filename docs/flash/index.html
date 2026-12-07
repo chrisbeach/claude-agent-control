@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Agent Control: install the display's firmware</title>
+<meta name="description" content="Install the Claude Agent Control firmware on a Waveshare ESP32-S3-Touch-LCD-7 from the browser, then set it up from a phone.">
+<!-- ESP Web Tools (https://esphome.github.io/esp-web-tools/), pinned: the install button and its dialog. -->
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    --tan: #e8a85f; --rose: #af7265; --lav: #b994c9; --pale: #f6e3c5;
+    --grey: #8a8aa0; --blue: #b9d4ff; --red: #ff5544;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #000; color: var(--pale);
+    font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+  header {
+    display: flex; align-items: stretch; gap: .5rem; margin-bottom: 1.75rem;
+  }
+  header .elbow { width: 3.5rem; background: var(--rose); border-radius: 1.75rem 0 0 1.75rem; }
+  header .bar { flex: 1; background: var(--tan); border-radius: 0 .4rem .4rem 0; padding: .55rem 1rem; color: #000; }
+  header h1 { margin: 0; font-size: 1.35rem; letter-spacing: .06em; text-transform: uppercase; }
+  header p { margin: 0; font-size: .9rem; }
+  h2 {
+    margin: 2rem 0 .6rem; font-size: 1rem; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--lav); border-bottom: 2px solid var(--lav); padding-bottom: .2rem;
+  }
+  a { color: var(--blue); }
+  code { color: var(--tan); font-size: .95em; }
+  ol, ul { padding-left: 1.4rem; }
+  li { margin: .35rem 0; }
+  .install { margin: 1.25rem 0; }
+  .install button {
+    font: inherit; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+    background: var(--tan); color: #000; border: 0; border-radius: 1.5rem;
+    padding: .75rem 1.75rem; cursor: pointer;
+  }
+  .install button:hover, .install button:focus-visible { background: var(--pale); }
+  .warn { color: var(--red); }
+  .note { color: var(--grey); font-size: .92rem; }
+  footer { margin-top: 2.5rem; color: var(--grey); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="elbow"></div>
+    <div class="bar">
+      <h1>Claude Agent Control</h1>
+      <p>Install the display's firmware from this page: no toolchain needed</p>
+    </div>
+  </header>
+
+  <p>
+    This puts the firmware on a <strong>Waveshare ESP32-S3-Touch-LCD-7</strong> (800&times;480) over USB,
+    straight from the browser. The board then sets itself up from your phone: no build, no settings file.
+  </p>
+
+  <h2>You need</h2>
+  <ul>
+    <li>The board and a USB-C <em>data</em> cable (a charge-only cable shows no device).</li>
+    <li>Chrome, Edge or another browser with Web Serial, on a computer. Safari and iPhones/iPads have none.</li>
+    <li>A hub running on a machine on your network: see
+      <a href="https://github.com/chrisbeach/claude-agent-control#readme">the README</a>. You will give the board its
+      address (such as <code>http://my-hub.local:8767</code>) and its device key
+      (<code>~/.config/agent-control/device_key</code> on that machine).</li>
+  </ul>
+
+  <h2>1. Install</h2>
+  <ol>
+    <li>Plug the board into this computer.</li>
+    <li>Press the button and pick the board's port (an Espressif <em>USB JTAG/serial debug unit</em>).</li>
+    <li>Choose whether to erase the board first: yes for a board that has run anything else. Either way, an install
+      from here starts the board from scratch, settings included.</li>
+  </ol>
+  <div class="install">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Install the firmware</button>
+      <p slot="unsupported" class="warn">
+        This browser cannot talk to a USB serial port. Open this page in Chrome or Edge on a computer.
+      </p>
+      <p slot="not-allowed" class="warn">
+        The browser only allows this on a page served over https: open
+        <a href="https://chrisbeach.github.io/claude-agent-control/flash/">the flasher's own address</a>.
+      </p>
+    </esp-web-install-button>
+  </div>
+  <p class="note">
+    When it says the installation is complete, <strong>unplug the board and plug it back in</strong>: after a flash over USB
+    it can stay in its download mode (backlight on, screen black) until it is restarted that way.
+  </p>
+
+  <h2>2. Set it up from your phone</h2>
+  <ol>
+    <li>The screen says <strong>SETUP</strong>: <code>JOIN WI-FI AGENT-CONTROL-XXXX, THEN OPEN 192.168.4.1</code>.
+      That open Wi-Fi network is the board's own.</li>
+    <li>Join it from a phone or laptop. Its settings page opens by itself; if not, open
+      <code>http://192.168.4.1/</code>.</li>
+    <li>Give it your Wi-Fi (2.4 GHz: the board has no 5 GHz radio), the hub's address and device key, and, if you like,
+      a time zone and a name for the board. Save.</li>
+    <li>It restarts, joins your Wi-Fi, closes its own network and shows your Claude Code sessions.</li>
+  </ol>
+  <p class="note">
+    The board keeps these settings through restarts and over-the-air updates. If it cannot join its Wi-Fi within a minute of
+    starting (a changed password, say), it opens its own network again so you can put them right.
+  </p>
+
+  <h2>Later updates</h2>
+  <p>
+    Over Wi-Fi, without unplugging anything: the <code>agent-control-VERSION-ota.bin</code> of a
+    <a href="https://github.com/chrisbeach/claude-agent-control/releases">release</a>, pushed with
+    <code>firmware/tools/ota_push.py</code>, or <code>./pio run -t ota</code> from a clone of the repository. Installing from
+    this page again would start the board from scratch.
+  </p>
+
+  <footer>
+    <a href="https://github.com/chrisbeach/claude-agent-control">Claude Agent Control on GitHub</a>.
+    Flashing by <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>. This page sets no cookies and
+    loads nothing but that script.
+  </footer>
+</main>
+</body>
+</html>

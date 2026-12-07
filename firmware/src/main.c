@@ -10,6 +10,7 @@
 #include "device_http.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "fetch.h"
 #include "fleet.h"
@@ -21,6 +22,7 @@
 #include "ota.h"
 #include "pages.h"
 #include "settings.h"
+#include "setup.h"
 #include "ui.h"
 #include "wifi.h"
 
@@ -161,9 +163,19 @@ static bool fetch_once(void) {
     return true;
 }
 
+/* On Wi-Fi, but with no hub to ask (a board set up only so far): where its settings page is. */
+static void show_no_hub(void) {
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip);
+    char detail[96];
+    snprintf(detail, sizeof(detail), "OPEN HTTP://" IPSTR "/ TO GIVE IT THE HUB'S ADDRESS AND DEVICE KEY", IP2STR(&ip.ip));
+    show_link(UI_LINK_SETUP, detail);
+}
+
 static void fetch_task(void *arg) {
     (void)arg;
     const settings_t *settings = settings_get();
+    bool have_hub = settings->hub_url[0] && settings->device_key[0];
     bool was_connected = false;
     while (true) {
         if (!wifi_connected()) {
@@ -177,7 +189,12 @@ static void fetch_task(void *arg) {
         }
         if (!was_connected) {
             was_connected = true;
-            if (!have_model) show_link(UI_LINK_FETCHING, NULL);
+            if (!have_hub) show_no_hub();
+            else if (!have_model) show_link(UI_LINK_FETCHING, NULL);
+        }
+        if (!have_hub) { /* until the settings page gives it one and it restarts */
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
         }
         bool ok = fetch_once();
         vTaskDelay(pdMS_TO_TICKS(ok ? 100 : RETRY_SECONDS * 1000)); /* straight back into the next long poll */
@@ -252,6 +269,9 @@ static void set_screen_off(bool off) {
 
 static bool screen_is_off(void) { return screen_off; }
 
+/* setup.c's line for the screen: how to reach the settings page. */
+static void show_setup(const char *detail) { show_link(UI_LINK_SETUP, detail); }
+
 void app_main(void) {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -284,6 +304,7 @@ void app_main(void) {
     static const pages_screen_t screen = {.set_off = set_screen_off, .is_off = screen_is_off};
     ESP_ERROR_CHECK(pages_start(http, settings->hostname, &screen));
     ESP_ERROR_CHECK(settings_start(http));
+    ESP_ERROR_CHECK(setup_start(http, show_setup));
     if (settings->leds_gpio >= 0) {
         err = leds_start(http, settings->leds_gpio, settings->leds_reversed); /* the optional LEDs: never worth stopping the panel for */
         if (err != ESP_OK) ESP_LOGW(TAG, "leds: %s", esp_err_to_name(err));

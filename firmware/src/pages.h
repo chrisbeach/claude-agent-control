@@ -1,12 +1,13 @@
 /* The board's own pages, on device_http's server:
  *
- *   GET  /status         -> JSON: running build, slot, confirmation state, IP, uptime, heap, touch
+ *   GET  /status         -> JSON: running build, slot, confirmation state, IP, uptime, heap, touch, setup mode
  *   GET  /screenshot     -> the screen as raw RGB565 (bearer)
  *   POST /tap?row=N      -> a finger on row N of the list, or /tap?new=1 on the "+" (bearer)
  *   GET  /screen         -> "on" or "off" (bearer)
  *   POST /screen?on=0|1  -> switches the panel off or back on (bearer)
  *
- * "bearer" = Authorization: Bearer <the device key>. /ota is ota.c's, /leds leds.c's, /settings settings.c's. */
+ * "bearer" = Authorization: Bearer <the device key>. /ota is ota.c's, /leds leds.c's, /settings settings.c's,
+ * and / (the settings page) setup.c's. */
 #pragma once
 
 #include <stdbool.h>

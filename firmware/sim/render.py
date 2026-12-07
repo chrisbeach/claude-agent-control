@@ -41,6 +41,7 @@ SCENES = {
     "fetching": ("fetching", "none"),
     "lost": ("lost", "none"),
     "error": ("error", "none"),
+    "setup": ("setup", "none"),
 }
 # demo -> (fixture, steps): see sim_main.c for the steps. A tap goes through LVGL as a press and a
 # release where the row, host block or "+" is drawn; raised/opened are the hub's answers.

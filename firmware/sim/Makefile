@@ -28,7 +28,7 @@ HEADERS = $(wildcard ../shared/*.h) lv_conf.h
 SETTINGS_H = build/settings/ac_settings.h
 TEST_CFLAGS = -O1 -g -std=gnu11 -Wall -Wextra -I../shared -I$(CJSON_DIR) -I$(dir $(SETTINGS_H)) \
               -fsanitize=address,undefined -fno-sanitize-recover=all
-TEST_SRC = test_shared.c ../shared/fleet.c ../shared/ui_rules.c ../shared/settings_rules.c $(CJSON_DIR)/cJSON.c
+TEST_SRC = test_shared.c ../shared/fleet.c ../shared/ui_rules.c ../shared/settings_rules.c ../shared/setup_rules.c $(CJSON_DIR)/cJSON.c
 
 # The version a clone holds, from its header's MAJOR, MINOR and PATCH.
 version_of = $$(sed -nE 's/^\#define $(2)_(MAJOR|MINOR|PATCH) +([0-9]+).*/\2/p' $(1) | paste -sd. -)

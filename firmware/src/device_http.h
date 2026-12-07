@@ -1,5 +1,5 @@
 /* The board's own small HTTP server, on port 80 and announced over mDNS as <hostname>.local.
- * It holds no pages itself: ota.c, pages.c, leds.c and settings.c each add theirs to the
+ * It holds no pages itself: ota.c, pages.c, leds.c, settings.c and setup.c each add theirs to the
  * handle it gives, and every page that changes or shows anything checks the bearer with
  * device_http_authorised(). */
 #pragma once

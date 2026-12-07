@@ -18,6 +18,7 @@ typedef enum {
     UI_LINK_OK,        /* showing fresh state */
     UI_LINK_LOST,      /* had state, now cannot reach the hub: the list is withdrawn, never left stale */
     UI_LINK_ERROR,     /* the hub answered with an error: detail = its message */
+    UI_LINK_SETUP,     /* the board needs settings it has not got: detail = how to give it them */
 } ui_link_t;
 
 /* `ttf` is Antonio Bold, the one face on the screen. The screen is laid out to the size of

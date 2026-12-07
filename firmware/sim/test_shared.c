@@ -1,5 +1,5 @@
 /* Tests of the shared code LVGL has no part in: fleet.c's parse of the hub's /api/fleet answer,
- * ui_rules.c, and settings_rules.c (the board's settings). Built with the address and undefined-behaviour sanitizers, so a write past a buffer
+ * ui_rules.c, and settings_rules.c and setup_rules.c (the board's settings, its setup page, its captive DNS). Built with the address and undefined-behaviour sanitizers, so a write past a buffer
  * fails here rather than on the board.
  *   test_shared DIR    DIR holds test_fixtures.py's <name>.json and <name>.expect pairs
  * Run via `make test`. */
@@ -11,6 +11,7 @@
 
 #include "fleet.h"
 #include "settings_rules.h"
+#include "setup_rules.h"
 #include "ui_rules.h"
 
 static int failures;
@@ -338,6 +339,95 @@ static void test_settings(void) {
     CHECK(strlen(small) == sizeof(small) - 1); /* the reason is cut to its buffer */
 }
 
+/* ---- setup_rules.c ----------------------------------------------------------------- */
+
+static void test_form(void) {
+    char out[16];
+    const char *body = "wifi_ssid=My+Net%21&wifi_password=&ab=1&a=2&a=3&pct=%41%4a%6b&bad=%4&nul=%00&cut=%";
+    CHECK(form_value(body, "wifi_ssid", out, sizeof(out)) == FORM_FOUND);
+    CHECK_STR(out, "My Net!");
+    CHECK(form_value(body, "wifi_password", out, sizeof(out)) == FORM_FOUND);
+    CHECK_STR(out, "");
+    CHECK(form_value(body, "a", out, sizeof(out)) == FORM_FOUND); /* not "ab", and the first of two */
+    CHECK_STR(out, "2");
+    CHECK(form_value(body, "pct", out, sizeof(out)) == FORM_FOUND);
+    CHECK_STR(out, "AJk");
+    CHECK(form_value(body, "hub_url", out, sizeof(out)) == FORM_ABSENT);
+    CHECK(form_value(body, "wifi", out, sizeof(out)) == FORM_ABSENT);
+    CHECK(form_value(body, "bad", out, sizeof(out)) == FORM_BAD);
+    CHECK(form_value(body, "nul", out, sizeof(out)) == FORM_BAD); /* a NUL would cut the value short unseen */
+    CHECK(form_value(body, "cut", out, sizeof(out)) == FORM_BAD);
+    char fits[4];
+    CHECK(form_value("k=abc&l=abcd", "k", fits, sizeof(fits)) == FORM_FOUND);
+    CHECK_STR(fits, "abc");
+    CHECK(form_value("k=abc&l=abcd", "l", fits, sizeof(fits)) == FORM_BAD); /* too long is not cut */
+    CHECK(form_value("", "k", fits, sizeof(fits)) == FORM_ABSENT);
+    CHECK(form_value("k", "k", fits, sizeof(fits)) == FORM_ABSENT);
+    CHECK(form_value("&&k=1", "k", fits, sizeof(fits)) == FORM_FOUND);
+}
+
+static void test_html_escape(void) {
+    char out[64];
+    CHECK(html_escape("a<b>&\"c'd", out, sizeof(out)) == strlen("a&lt;b&gt;&amp;&quot;c&#39;d"));
+    CHECK_STR(out, "a&lt;b&gt;&amp;&quot;c&#39;d");
+    char small[8];
+    html_escape("ab<cd", small, sizeof(small)); /* "ab&lt;" fits 6 + NUL; "c" too, then the end */
+    CHECK_STR(small, "ab&lt;c");
+    html_escape("abcde<", small, sizeof(small)); /* a reference is left out whole, not cut */
+    CHECK_STR(small, "abcde");
+    CHECK(html_escape("x", small, 0) == 0);
+}
+
+/* A query as a phone sends it: id 0x1234, recursion desired, one question. */
+static size_t make_query(uint8_t *q, const char *name, unsigned type) {
+    static const uint8_t header[12] = {0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0};
+    memcpy(q, header, sizeof(header));
+    size_t at = sizeof(header);
+    for (const char *label = name; *label;) {
+        size_t n = strcspn(label, ".");
+        q[at++] = (uint8_t)n;
+        memcpy(q + at, label, n);
+        at += n;
+        label += n + (label[n] == '.');
+    }
+    q[at++] = 0;
+    q[at++] = 0, q[at++] = (uint8_t)type, q[at++] = 0, q[at++] = 1;
+    return at;
+}
+
+static void test_dns_answer(void) {
+    uint8_t q[128], a[160];
+    const uint8_t ip[4] = {192, 168, 4, 1};
+    uint32_t address;
+    memcpy(&address, ip, 4); /* network order: as inet_addr() gives it */
+    size_t n = make_query(q, "captive.apple.com", 1), got = dns_answer(q, n, address, a, sizeof(a));
+    CHECK(got == n + 16);
+    CHECK(a[0] == 0x12 && a[1] == 0x34);         /* its id */
+    CHECK(a[2] == 0x85 && a[3] == 0x00);         /* a response, authoritative, recursion desired kept; no error */
+    CHECK(a[5] == 1 && a[7] == 1 && a[9] == 0 && a[11] == 0);
+    CHECK(memcmp(a + 12, q + 12, n - 12) == 0);  /* the question */
+    CHECK(a[n] == 0xc0 && a[n + 1] == 12);       /* the answer's name: the question's */
+    CHECK(a[n + 3] == 1 && a[n + 5] == 1 && a[n + 11] == 4);
+    CHECK(memcmp(a + n + 12, ip, 4) == 0);
+    n = make_query(q, "connectivitycheck.gstatic.com", 28); /* AAAA: no answer, and no error */
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == n);
+    CHECK(a[7] == 0 && (a[3] & 0x0f) == 0);
+    n = make_query(q, "x.local", 1);
+    CHECK(dns_answer(q, n - 1, address, a, sizeof(a)) == 0); /* cut short */
+    CHECK(dns_answer(q, n, address, a, n + 15) == 0);       /* no room for the answer */
+    q[2] |= 0x80;
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);    /* a response, not a query */
+    n = make_query(q, "x.local", 1);
+    q[5] = 2;
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);    /* two questions */
+    n = make_query(q, "x.local", 1);
+    q[12] = 0xc0;
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);    /* a pointer in a question */
+    CHECK(dns_answer(q, 5, address, a, sizeof(a)) == 0);
+    q[12] = 60; /* a label running past the end */
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s FIXTURE_DIR\n", argv[0]);
@@ -355,6 +445,9 @@ int main(int argc, char **argv) {
     test_sub_text();
     test_elapsed();
     test_settings();
+    test_form();
+    test_html_escape();
+    test_dns_answer();
     if (failures) {
         fprintf(stderr, "%d failed\n", failures);
         return 1;

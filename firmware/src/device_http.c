@@ -32,7 +32,7 @@ esp_err_t device_http_start(const char *hostname, httpd_handle_t *server) {
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8 * 1024;
-    cfg.max_uri_handlers = 16; /* the default is 8: /ota, pages.c's five, /leds and settings.c's two, with room to spare */
+    cfg.max_uri_handlers = 16; /* the default is 8: /ota, pages.c's five, /leds, settings.c's two and setup.c's two */
     cfg.recv_wait_timeout = 15;
     cfg.lru_purge_enable = true;
     esp_err_t err = httpd_start(server, &cfg);

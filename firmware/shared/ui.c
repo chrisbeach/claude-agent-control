@@ -777,6 +777,7 @@ static void update_view(void) {
     const char *title = NULL, *detail = "";
     char text[48];
     if (W.link == UI_LINK_WIFI) title = "JOINING WI-FI";
+    else if (W.link == UI_LINK_SETUP) title = "SETUP";
     else if (W.link == UI_LINK_ERROR) title = "HUB ERROR";
     else if (W.link == UI_LINK_LOST) title = "NO LINK TO THE HUB";
     else if (W.link == UI_LINK_FETCHING || !W.have_model) title = "CONTACTING THE HUB";

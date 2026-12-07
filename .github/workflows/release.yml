@@ -1,0 +1,99 @@
+# A release, from a pushed tag v*: the firmware built as a generic image (no Wi-Fi, hub or device
+# key in it: a board flashed with it opens a Wi-Fi network of its own and asks for them on its
+# page), by the same install.sh firmware --no-flash that CI runs, then packaged by
+# .github/scripts/package_release.py:
+#   agent-control-<tag>-factory.bin   bootloader, partition table, otadata and app in one, at 0
+#   agent-control-<tag>-ota.bin       the app alone, for ota_push.py and `pio run -t ota`
+#   SHA256SUMS
+# The GitHub Release gets those, and GitHub Pages the browser flasher (docs/flash) with the
+# factory image beside it: a page cannot fetch a release asset, which has no CORS headers.
+#
+# Run by hand (workflow_dispatch), it is a dry run: it builds and packages, and leaves the lot
+# as this run's artifact, but publishes nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build the generic firmware
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the firmware's version is git describe's: the tag, on a release
+      - name: The version
+        id: version
+        run: |
+          version="$(git describe --tags --always --dirty)"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::git describe says $version for tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Settings for a generic image (secrets.ini.example as it is, Wi-Fi, hub and key empty)
+        run: cp firmware/secrets.ini.example firmware/secrets.ini
+      - run: ./install.sh firmware --yes --no-flash
+      - name: Package (with the build's own esptool)
+        run: >
+          "$HOME/.local/share/agent-control/platformio/penv/bin/python"
+          .github/scripts/package_release.py "${{ steps.version.outputs.version }}" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/out/pages/
+
+  release:
+    name: GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-${{ needs.build.outputs.version }}
+          path: out
+      - name: Create the release with its assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd out/release
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Agent Control $TAG" \
+            --generate-notes --notes "A fresh board: install from the browser at https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/flash/, or flash agent-control-$TAG-factory.bin at offset 0 with esptool. A running board: push agent-control-$TAG-ota.bin over Wi-Fi with firmware/tools/ota_push.py." \
+            "agent-control-$TAG-factory.bin" "agent-control-$TAG-ota.bin" SHA256SUMS
+
+  pages:
+    name: The browser flasher on GitHub Pages
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build, release]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}flash/
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

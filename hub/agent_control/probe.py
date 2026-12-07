@@ -23,6 +23,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -30,8 +31,13 @@ import sys
 import time
 
 CLAUDE_TIMEOUT_SECONDS = 15
-# A non-login SSH shell has a bare PATH; these are where the native installer puts the CLI.
-CLAUDE_CANDIDATES = ("~/.local/bin/claude", "~/.claude/local/claude", "/usr/local/bin/claude")
+# Where `claude` may be installed, tried in this order when it is not on PATH (a non-login SSH shell, a desktop
+# launcher and a systemd unit have a bare one): the native installer's, Homebrew's (Apple silicon, then Intel), npm's
+# global prefix (a user's own, then the system's), nvm's (newest Node first), Volta's, Bun's. desktop/agent-control-window
+# runs on its own, so it keeps a copy of this and of find_claude; hub/tests/test_probe_find_claude.py keeps them the same.
+CLAUDE_CANDIDATES = ("~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude",
+                     "~/.npm-global/bin/claude", "/usr/bin/claude", "~/.nvm/versions/node/*/bin/claude", "~/.volta/bin/claude",
+                     "~/.bun/bin/claude")
 
 try:  # optional: titles, and whether a session has been used
     from claude_agent_sdk import get_session_info
@@ -54,16 +60,16 @@ INTERRUPTED_MARK = "[Request interrupted by user"
 
 
 def find_claude():
-    override = os.environ.get("CLAUDE_BIN")
-    if override:
-        return override
+    """CLAUDE_BIN when set; else `claude` on PATH; else the first of CLAUDE_CANDIDATES that can be run."""
+    if os.environ.get("CLAUDE_BIN"):
+        return os.environ["CLAUDE_BIN"]
     found = shutil.which("claude")
     if found:
         return found
-    for candidate in CLAUDE_CANDIDATES:
-        path = os.path.expanduser(candidate)
-        if os.access(path, os.X_OK):
-            return path
+    for candidate in CLAUDE_CANDIDATES:  # a pattern's matches newest version first: v22.11.0 before v22.9.1
+        for path in sorted(glob.glob(os.path.expanduser(candidate)), key=lambda p: [int(n) for n in re.findall(r"\d+", p)], reverse=True):
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
     return None
 
 

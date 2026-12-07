@@ -35,6 +35,7 @@ first on PATH is not the one a desktop launcher or an SSH command picks up.
 """
 from __future__ import annotations
 
+import glob
 import os
 import re
 import secrets
@@ -54,9 +55,13 @@ CALL_TIMEOUT = 3
 TITLE_WAIT = 1.0   # the marker shows in the title in ~25 ms on an idle desktop; this covers a busy one
 WINDOW_WAIT = 5.0  # a new terminal's window maps well within this
 DEFAULT_TERMINAL = "ptyxis -s --"
-# Where the native installer puts the CLI, for when PATH is bare (a desktop
-# launcher, a systemd unit). CLAUDE_BIN overrides the search.
-CLAUDE_CANDIDATES = ("~/.local/bin/claude", "~/.claude/local/claude", "/usr/local/bin/claude")
+# Where `claude` may be installed, tried in this order when it is not on PATH (a
+# desktop launcher and a systemd unit have a bare one). A copy of the hub's, in
+# hub/agent_control/probe.py, as is find_claude: this program is installed on its
+# own. hub/tests/test_probe_find_claude.py keeps the two the same.
+CLAUDE_CANDIDATES = ("~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude",
+                     "~/.npm-global/bin/claude", "/usr/bin/claude", "~/.nvm/versions/node/*/bin/claude", "~/.volta/bin/claude",
+                     "~/.bun/bin/claude")
 # Run in the new terminal as `sh -c HOLD sh <dir> <claude>`. A failure keeps the
 # window open, so its message can be read.
 HOLD = ('export PATH="$HOME/.local/bin:$PATH"; cd "$1" && shift && "$@"; s=$?\n'
@@ -248,16 +253,17 @@ def cmd_raise(args: list[str]) -> int:
                   "it may be in a background tab of a terminal: select its tab once")
 
 
-def find_claude() -> str | None:
+def find_claude():
+    """CLAUDE_BIN when set; else `claude` on PATH; else the first of CLAUDE_CANDIDATES that can be run."""
     if os.environ.get("CLAUDE_BIN"):
         return os.environ["CLAUDE_BIN"]
     found = shutil.which("claude")
     if found:
         return found
-    for candidate in CLAUDE_CANDIDATES:
-        path = os.path.expanduser(candidate)
-        if os.access(path, os.X_OK):
-            return path
+    for candidate in CLAUDE_CANDIDATES:  # a pattern's matches newest version first: v22.11.0 before v22.9.1
+        for path in sorted(glob.glob(os.path.expanduser(candidate)), key=lambda p: [int(n) for n in re.findall(r"\d+", p)], reverse=True):
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
     return None
 
 

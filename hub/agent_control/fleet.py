@@ -69,13 +69,22 @@ def session_key(host_name, raw):
     return f"{host_name}:{raw.get('pid') or raw.get('id') or raw.get('sessionId')}"[:31]
 
 
+# A host's target that means "this machine": probed as a child process and its commands run here, without SSH.
+LOCAL = "local"
+
+
 @dataclass
 class HostSnapshot:
-    name: str
+    name: str                  # its label: what the display shows and row keys use
+    target: str = LOCAL        # where its sessions run: LOCAL, or an ssh destination
     at: float = 0.0            # hub clock when the last good report arrived; 0 = never
     home: str = ""
     sessions: list = field(default_factory=list)
     error: str = ""
+
+    @property
+    def is_local(self):
+        return self.target == LOCAL
 
     def up(self, now):
         return self.at > 0 and now - self.at <= STALE_AFTER_SECONDS

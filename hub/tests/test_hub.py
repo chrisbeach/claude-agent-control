@@ -1,16 +1,23 @@
 import asyncio
+import contextlib
 import json
 import os
 import pathlib
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 
-import httpx
+import dataclasses
 
-from agent_control import hub as hub_module
+import httpx
+import pytest
+
+from agent_control import hub as hub_module, metrics, remote, usage
+from agent_control.config import Settings, SettingsError
+from agent_control.fleet import LOCAL
 from agent_control.hub import Hub, create_app
 
 KEY = "test-key"
@@ -20,10 +27,15 @@ REPORT = {"host": "devbox", "at": 1, "home": "/home/alice", "titles": True, "err
      "status": "busy", "title": "Agent control"}]}
 
 
-def run(scenario):
-    """Runs `scenario(hub, client)` against an app wired to a hub with no probes."""
+def settings(**changes):
+    """devbox is the hub's own machine (its commands run here, not over ssh), buildbox another."""
+    return dataclasses.replace(Settings(device_key=KEY, hosts=(("devbox", LOCAL), ("buildbox", "buildbox"))), **changes)
+
+
+def run(scenario, **changes):
+    """Runs `scenario(hub, client)` against an app wired to a hub with no probes, made with `changes` to settings()."""
     async def go():
-        hub = Hub(["devbox", "buildbox"], KEY)
+        hub = Hub(settings(**changes))
         app = create_app(hub)
         app.state.hub = hub  # ASGITransport does not run the lifespan
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://hub") as client:
@@ -101,7 +113,7 @@ def test_a_background_loop_that_dies_is_counted_and_started_again(monkeypatch):
     monkeypatch.setattr(hub_module, "SWEEP_SECONDS", 0.01)
 
     async def scenario():
-        hub = Hub(["devbox"], KEY, prometheus="http://prometheus.invalid")
+        hub = Hub(settings(hosts=(("devbox", LOCAL),), prometheus="http://prometheus.invalid"))
         runs = []
 
         async def flaky():  # dies twice, then stays up
@@ -114,10 +126,10 @@ def test_a_background_loop_that_dies_is_counted_and_started_again(monkeypatch):
             await asyncio.sleep(3600)
 
         monkeypatch.setattr(hub, "watch", lambda host: flaky())
-        monkeypatch.setattr(hub, "poll_usage", parked)
+        monkeypatch.setattr(hub.usage, "poll", lambda on_change: parked())
         tasks = hub.start()
         await asyncio.sleep(0.3)
-        text = hub.metrics()
+        text = metrics.render(hub)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -143,11 +155,9 @@ SWITCHABLE = dict(REPORT, sessions=[dict(REPORT["sessions"][0], sessionId=SID)])
 
 def focus(command, report=SWITCHABLE, key="devbox:11", headers=AUTH):
     async def scenario(hub, client):
-        hub.local_name = "devbox"  # run the command here, not over ssh
-        hub.focus_command = command
         hub.ingest(hub.hosts[0], report)
         return await client.post("/api/focus", params={"key": key}, headers=headers)
-    return run(scenario)
+    return run(scenario, focus_command=command)
 
 
 def test_a_tap_runs_the_focus_command_for_that_session(tmp_path):
@@ -169,6 +179,21 @@ def test_focus_says_when_it_is_not_set_up_the_command_is_missing_or_the_session_
     command = fake_focus(tmp_path, "exit 0\n")
     assert focus(command, key="devbox:999").json() == {"ok": False, "message": "THAT SESSION HAS ENDED"}
     assert focus(command, headers={}).status_code == 401
+
+
+def test_a_host_can_have_its_own_focus_command_or_none(tmp_path):
+    def tap(**focus_commands):
+        async def scenario(hub, client):
+            hub.ingest(hub.hosts[0], SWITCHABLE)
+            return (await client.post("/api/focus", params={"key": "devbox:11"}, headers=AUTH)).json()
+        return run(scenario, focus_command=fake_focus(tmp_path, "exit 1\n"), focus_commands=focus_commands)
+    own = tmp_path / "own"
+    own.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/called"\n')
+    own.chmod(0o755)
+    assert tap(devbox=f"{own} {{pid}}") == {"ok": True, "message": "WINDOW RAISED ON DEVBOX"}
+    assert (tmp_path / "called").read_text().split() == ["11"]
+    assert tap(devbox="") == {"ok": False, "message": "WINDOW SWITCHING IS NOT SET UP FOR DEVBOX"}
+    assert tap(buildbox="") == {"ok": False, "message": "COULD NOT RAISE THE WINDOW ON DEVBOX"}  # the default, for devbox
 
 
 def test_only_a_session_id_and_a_pid_reach_the_shell(tmp_path):
@@ -200,20 +225,15 @@ def test_a_title_reaches_the_focus_command_as_one_word_and_is_never_run(tmp_path
     assert not (tmp_path / "owned").exists() and not (tmp_path / "owned2").exists()
 
 
-def test_usage_windows_can_be_chosen_and_relabelled():
-    assert hub_module.usage_labels_from(None) is None
-    assert hub_module.usage_labels_from("seven_day=WK, seven_day_opus = OPUS12 ,junk,=X") == {"seven_day": "WK", "seven_day_opus": "OPUS1"}
 
 
 LAUNCHER = "claude-terminal"
 
 
-def new_session(host="devbox", launcher=LAUNCHER, headers=AUTH):
+def new_session(host=("devbox", LOCAL), launcher=LAUNCHER, headers=AUTH):
     async def scenario(hub, client):
-        hub.local_name = "devbox"  # run the launch here, not over ssh
-        hub.new_session_host, hub.new_session_launcher = host, launcher
         return await client.post("/api/new", headers=headers)
-    return run(scenario)
+    return run(scenario, new_session_host=host, new_session_launcher=launcher)
 
 
 def fake_python(tmp_path, monkeypatch, script):
@@ -243,28 +263,25 @@ def test_a_launch_that_fails_is_passed_on_in_the_scripts_own_words(tmp_path, mon
 def test_the_plus_needs_the_device_key_and_a_desktop_to_open_on(tmp_path, monkeypatch):
     fake_python(tmp_path, monkeypatch, f'touch "{tmp_path}/called"\n')
     assert new_session(headers={}).status_code == 401
-    assert new_session(host="").json() == {"ok": False, "message": "NO DESKTOP IS SET UP FOR NEW SESSIONS"}
-    assert new_session(launcher="x; touch /tmp/owned").json()["ok"] is False  # only a launcher's name reaches the shell
+    assert new_session(host=None, launcher="").json() == {"ok": False, "message": "NO DESKTOP IS SET UP FOR NEW SESSIONS"}
+    with pytest.raises(SettingsError, match="LAUNCHER"):  # only a launcher's name reaches the shell
+        new_session(launcher="x; touch /tmp/owned")
     assert not (tmp_path / "called").exists()
 
 
 def test_a_command_that_never_answers_is_given_up_on(tmp_path, monkeypatch):
-    monkeypatch.setattr(hub_module, "COMMAND_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(remote, "COMMAND_TIMEOUT_SECONDS", 0.3)
     fake_python(tmp_path, monkeypatch, "exec sleep 30\n")
     started = time.monotonic()
     assert new_session().json() == {"ok": False, "message": "NO ANSWER FROM DEVBOX"}
     assert time.monotonic() - started < 5
 
 
-def test_usage_ages_out(monkeypatch):
-    hub = asyncio.run(_make_hub())
-    hub.usage_values, hub.usage_at = {"seven_day": 33.0}, time.time()
-    assert hub.usage(time.time()) == {"seven_day": 33.0}
-    assert hub.usage(time.time() + hub_module.USAGE_MAX_AGE_SECONDS + 1) is None
-
-
-async def _make_hub():
-    return Hub(["devbox"], KEY)
+def test_usage_ages_out():
+    gauges = usage.Usage("http://prometheus.invalid")
+    gauges.values, gauges.at = {"seven_day": 33.0}, time.time()
+    assert gauges.current(time.time()) == {"seven_day": 33.0}
+    assert gauges.current(time.time() + usage.MAX_AGE_SECONDS + 1) is None
 
 
 def test_the_probe_reads_the_cli(tmp_path):
@@ -287,8 +304,7 @@ def test_the_probe_reads_the_cli(tmp_path):
 
 def test_a_stopped_session_gets_its_to_do_line_and_the_hubs_own_runs_are_not_shown(tmp_path):
     async def go():
-        hub = Hub(["devbox"], KEY, claude="unused", todo_dir=str(tmp_path))
-        hub.local_name = "devbox"
+        hub = Hub(settings(claude="unused", todo_dir=str(tmp_path)))
         asked = []
 
         async def ask(prompt):
@@ -315,8 +331,8 @@ def short_dir():
 
 def test_a_hosts_commands_go_down_its_probes_ssh_connection():
     with short_dir() as tmp:
-        hub = Hub(["devbox"], KEY, control_dir=f"{tmp}/ssh")
-        probe, command = hub.ssh("devbox", "python3 -", master=True), hub.ssh("devbox", "true")
+        hub = Hub(settings(control_dir=f"{tmp}/ssh"))
+        probe, command = hub.remote.ssh("devbox", "python3 -", master=True), hub.remote.ssh("devbox", "true")
         socket = f"ControlPath={tmp}/ssh/%C"
         assert probe[0] == "ssh" and probe[-2:] == ["devbox", "python3 -"]
         assert socket in probe and "ControlMaster=auto" in probe  # the probe's ssh becomes the master
@@ -327,11 +343,70 @@ def test_a_hosts_commands_go_down_its_probes_ssh_connection():
 
 def test_no_multiplexing_where_the_socket_path_would_be_too_long_for_ssh():
     with short_dir() as tmp:
-        fits = tmp + "/" + "d" * (hub_module.UNIX_SOCKET_PATH_MAX - len(tmp) - 2 - hub_module.CONTROL_NAME_CHARS)
-        assert len(fits + "/" + "c" * hub_module.CONTROL_NAME_CHARS) == hub_module.UNIX_SOCKET_PATH_MAX
-        assert hub_module.control_path(fits) == fits + "/%C"
+        fits = tmp + "/" + "d" * (remote.UNIX_SOCKET_PATH_MAX - len(tmp) - 2 - remote.CONTROL_NAME_CHARS)
+        assert len(fits + "/" + "c" * remote.CONTROL_NAME_CHARS) == remote.UNIX_SOCKET_PATH_MAX
+        assert remote.control_path(fits) == fits + "/%C"
         deep = pathlib.Path(fits + "d")  # one character more: ssh would refuse it
-        assert hub_module.control_path(str(deep)) == ""
-    hub = Hub(["devbox"], KEY, control_dir="")
-    assert not any(arg.startswith("Control") for arg in hub.ssh("devbox", "true", master=True))
+        assert remote.control_path(str(deep)) == ""
+    hub = Hub(settings(control_dir=""))
+    assert not any(arg.startswith("Control") for arg in hub.remote.ssh("devbox", "true", master=True))
     assert not deep.exists()
+
+
+def test_a_labelled_host_is_probed_and_commanded_at_its_target_and_shown_under_its_label(monkeypatch):
+    calls = []
+
+    async def capture(*argv, **kwargs):
+        calls.append(argv)
+        raise OSError("not really")
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
+
+    async def go():
+        hub = Hub(settings(hosts=(("DEVBOX", LOCAL), ("LAPTOP", "alice@laptop.lan")), control_dir=""))
+        for host in hub.hosts:
+            with contextlib.suppress(OSError):
+                await hub._spawn(host)
+        with contextlib.suppress(OSError):
+            await hub.remote.run(hub.hosts[1].target, "true")
+        return hub
+    hub = asyncio.run(go())
+    local, far, command = calls
+    assert local[:2] == (sys.executable, "-u") and "ssh" not in local
+    assert far[0] == "ssh" and far[-2:] == ("alice@laptop.lan", "exec python3 -u - --interval 3.0")
+    assert command[0] == "ssh" and command[-2:] == ("alice@laptop.lan", "true")
+    assert [h["name"] for h in hub.body["hosts"]] == ["DEVBOX", "LAPTOP"]
+    assert remote.refusal("LAPTOP", "alice@laptop.lan", 255, "", "x") == "CANNOT REACH LAPTOP"
+    assert remote.refusal("DEVBOX", LOCAL, 255, "", "x") == "x"  # exit 255 is only ssh's own failure over ssh
+
+
+def test_the_hubs_own_runs_are_hidden_only_on_the_machine_they_run_on(tmp_path):
+    async def go():
+        hub = Hub(settings(hosts=(("DEVBOX", LOCAL), ("LAPTOP", "laptop")), claude="unused", todo_dir=str(tmp_path)))
+        hub.todos.own_pids[11] = 0
+        for host in hub.hosts:
+            hub.ingest(host, REPORT)  # pid 11 on both
+        return hub.body
+    body = asyncio.run(go())
+    assert [r["host"] for r in body["sessions"]] == ["LAPTOP"]
+
+
+def test_a_plain_name_that_is_this_machine_is_still_probed_here(monkeypatch):
+    monkeypatch.setenv("AGENT_CONTROL_DEVICE_KEY", KEY)
+    monkeypatch.setenv("AGENT_CONTROL_CLAUDE", "")
+    monkeypatch.setenv("AGENT_CONTROL_HOSTS", f"{socket.gethostname().split('.')[0]},buildbox")
+    hub = Hub(Settings.from_env())
+    assert [h.is_local for h in hub.hosts] == [True, False] and hub.hosts[1].target == "buildbox"
+
+
+def test_the_status_pages_are_open_unless_protected():
+    async def scenario(hub, client):
+        return [(await client.get(path, headers=headers)).status_code for path in ("/healthz", "/metrics") for headers in ({}, AUTH)]
+    assert run(scenario) == [200, 200, 200, 200]  # an existing Prometheus scrape keeps working
+    assert run(scenario, protect_status=True) == [401, 200, 401, 200]
+
+
+def test_the_fleet_carries_the_hubs_time_zone_when_known():
+    async def scenario(hub, client):
+        return (await client.get("/api/fleet", headers=AUTH)).json()
+    assert run(scenario, timezone="GMT0BST,M3.5.0/1,M10.5.0")["tz"] == "GMT0BST,M3.5.0/1,M10.5.0"
+    assert "tz" not in run(scenario, timezone="")

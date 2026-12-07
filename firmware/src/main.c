@@ -8,6 +8,7 @@
 #include "ac_settings.h" /* secrets.ini, as settings_header.py wrote it out for this build */
 #include "board.h"
 #include "cJSON.h"
+#include "device_http.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
@@ -19,6 +20,7 @@
 #include "nvs_flash.h"
 #include "leds.h"
 #include "ota.h"
+#include "pages.h"
 #include "ui.h"
 #include "wifi.h"
 
@@ -32,7 +34,6 @@ static const char *TAG = "main";
 #define QUIET_MS (30 * 60 * 1000)      /* nothing working, waiting or done for this long: backlight off ... */
 #define WAKE_MS 60000                  /* ... until something is, or for a minute after a touch */
 #define OTA_CONFIRM_SECONDS 600        /* a new image must fetch the fleet within this or it is rolled back */
-#define SCREENSHOT_ROWS 8              /* rows per chunk of GET /screenshot */
 #define KEY_LEN sizeof(((ac_session_t *)0)->key)
 #define MAX_ANSWER_BODY 1024
 
@@ -45,7 +46,7 @@ static bool have_model;
 static int64_t last_good_us;
 static fetch_session_t session = {.bearer = AC_DEVICE_KEY};
 static bool backlight_on;
-static bool screen_off; /* POST /screen?on=0: dark and deaf to touch until on=1, or a restart */
+static bool screen_off; /* POST /screen?on=0 (pages.c): dark and deaf to touch until on=1, or a restart */
 static QueueHandle_t request_queue; /* taps waiting to be sent to the hub: a session's key, or "" for the "+" */
 
 /* Lit while any session is working, needs input or is done (its result is waiting to
@@ -200,88 +201,21 @@ static void request_task(void *arg) {
     }
 }
 
-static esp_err_t refuse(httpd_req_t *req) {
-    httpd_resp_set_status(req, "401 Unauthorized");
-    return httpd_resp_sendstr(req, "bad or missing bearer token\n");
-}
-
-/* POST /tap?row=N or /tap?new=1 (bearer = the device key): what a finger on row N of the list,
- * or on the "+", does. With /screenshot it lets a build be tried without standing at the panel. */
-static esp_err_t tap_handler(httpd_req_t *req) {
-    if (!ota_authorised(req)) return refuse(req);
-    char query[32], value[8];
-    bool have_query = httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK;
-    bool row = have_query && httpd_query_key_value(query, "row", value, sizeof(value)) == ESP_OK;
-    if (!row && !(have_query && httpd_query_key_value(query, "new", value, sizeof(value)) == ESP_OK)) {
-        httpd_resp_set_status(req, "400 Bad Request");
-        return httpd_resp_sendstr(req, "row=N or new=1 is required\n");
-    }
+/* POST /screen?on=0 (pages.c): the panel dark and deaf to touch, LEDs dark too, whatever the sessions do;
+ * on=1 hands the backlight back to its usual rule, lit for WAKE_MS first as after a touch. */
+static void set_screen_off(bool off) {
     lvgl_port_lock(0);
-    lv_display_trigger_activity(NULL); /* a touch, as far as the backlight goes */
-    if (row) ui_tap_row(atoi(value));
-    else ui_tap_new();
+    screen_off = off;
+    lv_indev_reset(NULL, NULL); /* a press under way is dropped, not finished later */
+    lv_indev_enable(NULL, !off);
+    if (!off) lv_display_trigger_activity(NULL);
+    backlight_timer(NULL); /* now, not at its next tick */
     lvgl_port_unlock();
-    return httpd_resp_sendstr(req, "ok\n");
+    leds_dark(off);
+    ESP_LOGI(TAG, "screen %s", off ? "off" : "on");
 }
 
-/* POST /screen?on=0|1 (bearer = the device key): 0 switches the panel off, for a "screens off"
- * button that also darkens the room's monitors: backlight and LEDs dark whatever the sessions do,
- * and touches do nothing (a finger on a dark panel must not raise a window or open a session).
- * 1 hands the backlight back to its usual rule, lit for WAKE_MS first as after a touch.
- * GET /screen says which it is. The fleet is still followed meanwhile, so the list is current the
- * moment the panel is lit. Not kept across a restart: the panel always starts switched on. */
-static esp_err_t screen_handler(httpd_req_t *req) {
-    if (!ota_authorised(req)) return refuse(req);
-    if (req->method == HTTP_POST) {
-        char query[16], value[4];
-        if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
-            httpd_query_key_value(query, "on", value, sizeof(value)) != ESP_OK ||
-            (strcmp(value, "0") != 0 && strcmp(value, "1") != 0)) {
-            httpd_resp_set_status(req, "400 Bad Request");
-            return httpd_resp_sendstr(req, "on=0 or on=1 is required\n");
-        }
-        bool off = value[0] == '0';
-        lvgl_port_lock(0);
-        screen_off = off;
-        lv_indev_reset(NULL, NULL); /* a press under way is dropped, not finished later */
-        lv_indev_enable(NULL, !off);
-        if (!off) lv_display_trigger_activity(NULL);
-        backlight_timer(NULL); /* now, not at its next tick */
-        lvgl_port_unlock();
-        leds_dark(off);
-        ESP_LOGI(TAG, "screen %s", off ? "off" : "on");
-    }
-    return httpd_resp_sendstr(req, screen_off ? "off\n" : "on\n");
-}
-
-/* GET /screenshot (bearer = the device key): the screen as LVGL draws it, raw
- * RGB565 little-endian, 800x480, row by row. sim/render.py --raw makes a PNG of it. */
-static esp_err_t screenshot_handler(httpd_req_t *req) {
-    if (!ota_authorised(req)) return refuse(req);
-    lvgl_port_lock(0);
-    lv_draw_buf_t *snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
-    lvgl_port_unlock();
-    if (!snap) return httpd_resp_send_500(req);
-
-    httpd_resp_set_type(req, "application/octet-stream");
-    esp_err_t err = ESP_OK;
-    uint32_t row_bytes = snap->header.w * 2;
-    for (uint32_t y = 0; y < snap->header.h && err == ESP_OK; y += SCREENSHOT_ROWS) {
-        uint32_t rows = snap->header.h - y < SCREENSHOT_ROWS ? snap->header.h - y : SCREENSHOT_ROWS;
-        if (snap->header.stride == row_bytes) {
-            err = httpd_resp_send_chunk(req, (const char *)snap->data + (size_t)y * row_bytes, rows * row_bytes);
-        } else {
-            for (uint32_t r = 0; r < rows && err == ESP_OK; r++) {
-                err = httpd_resp_send_chunk(req, (const char *)snap->data + (size_t)(y + r) * snap->header.stride, row_bytes);
-            }
-        }
-    }
-    if (err == ESP_OK) err = httpd_resp_send_chunk(req, NULL, 0);
-    lvgl_port_lock(0);
-    lv_draw_buf_destroy(snap);
-    lvgl_port_unlock();
-    return err;
-}
+static bool screen_is_off(void) { return screen_off; }
 
 void app_main(void) {
     esp_err_t err = nvs_flash_init();
@@ -306,17 +240,13 @@ void app_main(void) {
     backlight_on = true;
 
     ESP_ERROR_CHECK(wifi_start(AC_WIFI_SSID, AC_WIFI_PASSWORD, AC_HOSTNAME));
-    ESP_ERROR_CHECK(ota_start(AC_DEVICE_KEY, AC_HOSTNAME, OTA_CONFIRM_SECONDS));
-    const httpd_uri_t screenshot_uri = {.uri = "/screenshot", .method = HTTP_GET, .handler = screenshot_handler};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(ota_httpd(), &screenshot_uri));
-    const httpd_uri_t tap_uri = {.uri = "/tap", .method = HTTP_POST, .handler = tap_handler};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(ota_httpd(), &tap_uri));
-    const httpd_uri_t screen_get = {.uri = "/screen", .method = HTTP_GET, .handler = screen_handler};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(ota_httpd(), &screen_get));
-    const httpd_uri_t screen_post = {.uri = "/screen", .method = HTTP_POST, .handler = screen_handler};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(ota_httpd(), &screen_post));
+    httpd_handle_t http;
+    ESP_ERROR_CHECK(device_http_start(AC_DEVICE_KEY, AC_HOSTNAME, &http));
+    ESP_ERROR_CHECK(ota_start(http, OTA_CONFIRM_SECONDS));
+    static const pages_screen_t screen = {.set_off = set_screen_off, .is_off = screen_is_off};
+    ESP_ERROR_CHECK(pages_start(http, AC_HOSTNAME, &screen));
 #if AC_LEDS_GPIO >= 0
-    err = leds_start(ota_httpd()); /* the optional LEDs: never worth stopping the panel for */
+    err = leds_start(http); /* the optional LEDs: never worth stopping the panel for */
     if (err != ESP_OK) ESP_LOGW(TAG, "leds: %s", esp_err_to_name(err));
 #endif
 

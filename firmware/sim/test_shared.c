@@ -1,0 +1,313 @@
+/* Tests of the shared code LVGL has no part in: fleet.c's parse of the hub's /api/fleet answer, and
+ * ui_rules.c. Built with the address and undefined-behaviour sanitizers, so a write past a buffer
+ * fails here rather than on the board.
+ *   test_shared DIR    DIR holds test_fixtures.py's <name>.json and <name>.expect pairs
+ * Run via `make test`. */
+#include <dirent.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fleet.h"
+#include "ui_rules.h"
+
+static int failures;
+
+static void fail(const char *where, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "FAIL %s: ", where);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+    failures++;
+}
+
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) fail(__func__, "%s (line %d)", #cond, __LINE__); \
+    } while (0)
+#define CHECK_STR(got, want) \
+    do { \
+        if (strcmp((got), (want)) != 0) fail(__func__, "%s is \"%s\", not \"%s\" (line %d)", #got, (got), (want), __LINE__); \
+    } while (0)
+
+static ac_model_t model; /* ~7 KB: not on the stack, as on the board */
+
+static bool parse(const char *json, char *err, size_t err_len) { return ac_fleet_parse(json, strlen(json), &model, err, err_len); }
+
+/* ---- the hub's own answers, at its limits --------------------------------------- */
+
+/* The model, a line per field, as test_fixtures.py writes what it must be. */
+static char *dump(const ac_model_t *m) {
+    static char out[64 * 1024];
+    size_t n = 0;
+#define OUT(...) n += (size_t)snprintf(out + n, sizeof(out) - n, __VA_ARGS__)
+    OUT("rev=%s\nnow=%lld\ncounts=%d %d %d\n", m->rev, (long long)m->now, m->working, m->waiting, m->done);
+    for (int i = 0; i < m->n_usage; i++) OUT("usage.%d=%s %d\n", i, m->usage[i].label, m->usage[i].percent);
+    for (int i = 0; i < m->n_hosts; i++) {
+        const ac_host_t *h = &m->hosts[i];
+        OUT("host.%d=%s up=%d sessions=%d waiting=%d\n", i, h->name, h->up, h->sessions, h->waiting);
+    }
+    for (int i = 0; i < m->n_sessions; i++) {
+        const ac_session_t *s = &m->sessions[i];
+        OUT("session.%d.key=%s\nsession.%d.host=%s\nsession.%d.status=%s\n", i, s->key, i, s->host, i, ac_status_name(s->status));
+        OUT("session.%d.title=%s\nsession.%d.detail=%s\nsession.%d.todo=%s\n", i, s->title, i, s->detail, i, s->todo);
+        OUT("session.%d.quiet=%d\nsession.%d.since=%lld\nsession.%d.tokens=%s\n", i, s->quiet, i, (long long)s->since, i, s->tokens);
+    }
+#undef OUT
+    return out;
+}
+
+static char *read_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *buf = malloc((size_t)n + 1);
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n) n = 0;
+    buf[n] = '\0';
+    fclose(f);
+    return buf;
+}
+
+/* The first line where two dumps part, for the failure message. */
+static void first_difference(const char *where, const char *got, const char *want) {
+    for (int line = 1;; line++) {
+        size_t g = strcspn(got, "\n"), w = strcspn(want, "\n");
+        if (g != w || strncmp(got, want, g) != 0) {
+            fail(where, "line %d is \"%.*s\", not \"%.*s\"", line, (int)g, got, (int)w, want);
+            return;
+        }
+        if (!got[g] || !want[w]) return;
+        got += g + 1;
+        want += w + 1;
+    }
+}
+
+static void test_hub_answers(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) {
+        fail(__func__, "no fixtures in %s (test_fixtures.py writes them)", dir);
+        return;
+    }
+    int n = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        size_t len = strlen(e->d_name);
+        if (len < 6 || strcmp(e->d_name + len - 5, ".json") != 0) continue;
+        char path[1024], where[300];
+        snprintf(path, sizeof(path), "%s/%.*s", dir, (int)(len - 5), e->d_name);
+        snprintf(where, sizeof(where), "%s", e->d_name);
+        char json_path[1100], expect_path[1100];
+        snprintf(json_path, sizeof(json_path), "%s.json", path);
+        snprintf(expect_path, sizeof(expect_path), "%s.expect", path);
+        char *json = read_file(json_path), *expect = read_file(expect_path), err[64] = "";
+        if (!json || !expect) {
+            fail(where, "cannot read %s or %s", json_path, expect_path);
+        } else if (!ac_fleet_parse(json, strlen(json), &model, err, sizeof(err))) {
+            fail(where, "not parsed: %s", err);
+        } else {
+            const char *got = dump(&model);
+            if (strcmp(got, expect) != 0) first_difference(where, got, expect);
+        }
+        free(json);
+        free(expect);
+        n++;
+    }
+    closedir(d);
+    if (n == 0) fail(__func__, "no fixtures in %s", dir);
+}
+
+/* ---- what the hub never sends, but the parse must survive ---------------------- */
+
+static void test_malformed(void) {
+    static const char *const BAD[] = {"", "{", "[]", "null", "{\"now\": 1}", "{\"now\": 1, \"counts\": {}, \"hosts\": [], \"sessions\": {}}",
+                                      "{\"now\": \"1\", \"counts\": {}, \"hosts\": [], \"sessions\": []}", "{\"sessions\": [}"};
+    for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) {
+        char err[40] = "";
+        if (parse(BAD[i], err, sizeof(err))) fail(__func__, "parsed: %s", BAD[i]);
+        else if (!err[0]) fail(__func__, "no reason given for: %s", BAD[i]);
+    }
+    /* cut off part-way, as a dropped connection would leave it */
+    const char *whole = "{\"now\": 1, \"counts\": {}, \"hosts\": [], \"sessions\": []}";
+    char err[8]; /* a short buffer: the reason is cut, not overrun */
+    CHECK(!ac_fleet_parse(whole, strlen(whole) - 1, &model, err, sizeof(err)));
+    CHECK(strlen(err) < sizeof(err));
+}
+
+static void test_unknown_status(void) {
+    char err[64];
+    CHECK(parse("{\"now\": 1, \"counts\": {}, \"hosts\": [], \"sessions\": ["
+                "{\"key\": \"a\", \"status\": \"working\"}, {\"key\": \"b\", \"status\": \"something-new\"},"
+                "{\"key\": \"c\"}, {\"key\": \"d\", \"status\": 3}, {\"key\": \"e\", \"status\": \"done\"}]}",
+                err, sizeof(err)));
+    CHECK(model.n_sessions == 2);
+    CHECK_STR(model.sessions[0].key, "a");
+    CHECK(model.sessions[0].status == AC_WORKING);
+    CHECK_STR(model.sessions[1].key, "e"); /* the rows the build does not know are left out, the rest kept in order */
+    CHECK(model.sessions[1].status == AC_DONE);
+    CHECK_STR(model.sessions[1].title, ""); /* fields that are missing are empty */
+    CHECK(model.sessions[1].since == 0);
+}
+
+/* A field longer than its buffer is cut to fill it, and stays terminated. */
+#define CHECK_CUT(field, src) \
+    do { \
+        CHECK(strlen(field) == sizeof(field) - 1); \
+        CHECK(strncmp((field), (src), sizeof(field) - 1) == 0); \
+    } while (0)
+
+static void test_over_long(void) {
+    static char json[128 * 1024];
+    char text[300], err[64];
+    for (int i = 0; i < (int)sizeof(text) - 1; i++) text[i] = (char)('A' + i % 26);
+    text[sizeof(text) - 1] = '\0';
+    int n = snprintf(json, sizeof(json), "{\"rev\": \"%s\", \"now\": 1, \"counts\": {}, \"usage\": [", text);
+    for (int i = 0; i < AC_MAX_USAGE + 2; i++) n += snprintf(json + n, sizeof(json) - n, "%s{\"label\": \"%s\", \"percent\": %d}", i ? "," : "", text, i);
+    n += snprintf(json + n, sizeof(json) - n, "], \"hosts\": [");
+    for (int i = 0; i < AC_MAX_HOSTS + 2; i++) n += snprintf(json + n, sizeof(json) - n, "%s{\"name\": \"%s\", \"up\": true}", i ? "," : "", text);
+    n += snprintf(json + n, sizeof(json) - n, "], \"sessions\": [");
+    for (int i = 0; i < AC_MAX_SESSIONS + 6; i++)
+        n += snprintf(json + n, sizeof(json) - n,
+                      "%s{\"key\": \"%s\", \"host\": \"%s\", \"title\": \"%s\", \"detail\": \"%s\", \"todo\": \"%s\", \"tokens\": \"%s\", \"status\": \"waiting\"}",
+                      i ? "," : "", text, text, text, text, text, text);
+    snprintf(json + n, sizeof(json) - n, "]}");
+    CHECK((size_t)n < sizeof(json) - 4);
+    CHECK(parse(json, err, sizeof(err)));
+    CHECK(model.n_usage == AC_MAX_USAGE);
+    CHECK(model.n_hosts == AC_MAX_HOSTS);
+    CHECK(model.n_sessions == AC_MAX_SESSIONS);
+    CHECK_CUT(model.rev, text);
+    CHECK_CUT(model.usage[AC_MAX_USAGE - 1].label, text);
+    CHECK_CUT(model.hosts[AC_MAX_HOSTS - 1].name, text);
+    const ac_session_t *s = &model.sessions[AC_MAX_SESSIONS - 1];
+    CHECK_CUT(s->key, text);
+    CHECK_CUT(s->host, text);
+    CHECK_CUT(s->title, text);
+    CHECK_CUT(s->detail, text);
+    CHECK_CUT(s->todo, text);
+    CHECK_CUT(s->tokens, text);
+}
+
+static void test_wrong_types(void) {
+    char err[64];
+    CHECK(parse("{\"now\": 1795049400, \"counts\": {\"working\": \"2\", \"done\": 4}, \"usage\": null, \"hosts\": [{\"name\": 7, \"up\": 1}],"
+                "\"sessions\": [{\"key\": \"a\", \"status\": \"waiting\", \"title\": 5, \"since\": \"x\", \"quiet\": 1}]}",
+                err, sizeof(err)));
+    CHECK(model.now == 1795049400);
+    CHECK(model.working == 0 && model.done == 4);
+    CHECK(model.n_usage == 0);
+    CHECK(model.n_hosts == 1);
+    CHECK_STR(model.hosts[0].name, "");
+    CHECK(!model.hosts[0].up); /* only JSON true is up */
+    CHECK_STR(model.sessions[0].title, "");
+    CHECK(model.sessions[0].since == 0);
+    CHECK(!model.sessions[0].quiet);
+    CHECK(parse("{\"now\": 1, \"counts\": {}, \"hosts\": [], \"sessions\": [], \"usage\": [{\"label\": \"WEEK\"}, {\"percent\": 5}, {\"label\": \"5H\", \"percent\": 9}]}",
+                err, sizeof(err)));
+    CHECK(model.n_usage == 1); /* a window without both its label and its figure is left out */
+    CHECK_STR(model.usage[0].label, "5H");
+}
+
+/* ---- ui_rules.c ---------------------------------------------------------------- */
+
+static ac_session_t make_session(ac_status_t status, bool quiet, const char *detail, const char *todo) {
+    ac_session_t s = {.status = status, .quiet = quiet};
+    snprintf(s.detail, sizeof(s.detail), "%s", detail);
+    snprintf(s.todo, sizeof(s.todo), "%s", todo);
+    return s;
+}
+
+static void test_attention(void) {
+    memset(&model, 0, sizeof(model));
+    CHECK(!ac_wants_attention(&model));
+    CHECK(!ac_wants_attention(NULL));
+    CHECK(ac_done_to_check(NULL) == 0);
+    for (int st = 0; st < AC_STATUS_COUNT; st++) {
+        model.n_sessions = 1;
+        model.sessions[0] = make_session((ac_status_t)st, false, "", "");
+        bool want = st == AC_WORKING || st == AC_WAITING || st == AC_RUNNING || st == AC_DONE || st == AC_FAILED;
+        if (ac_wants_attention(&model) != want) fail(__func__, "%s alone: attention %d", ac_status_name((ac_status_t)st), !want);
+    }
+    /* idle and stopped are nothing to light the screen for, whatever else is there */
+    model.n_sessions = 2;
+    model.sessions[0] = make_session(AC_IDLE, false, "", "");
+    model.sessions[1] = make_session(AC_STOPPED, false, "", "");
+    CHECK(!ac_wants_attention(&model));
+    model.sessions[1] = make_session(AC_DONE, true, "", "NOTHING - ALL DONE"); /* a quiet DONE still has a result */
+    CHECK(ac_wants_attention(&model));
+}
+
+static void test_done_to_check(void) {
+    model.n_sessions = 4;
+    model.sessions[0] = make_session(AC_DONE, false, "", "");
+    model.sessions[1] = make_session(AC_DONE, true, "", "NOTHING - TESTS PASS");
+    model.sessions[2] = make_session(AC_FAILED, false, "", "");
+    model.sessions[3] = make_session(AC_DONE, false, "", "REVIEW THE DIFF");
+    CHECK(ac_done_to_check(&model) == 2);
+}
+
+static void test_dimmed(void) {
+    for (int st = 0; st < AC_STATUS_COUNT; st++) {
+        ac_session_t s = make_session((ac_status_t)st, false, "", "");
+        bool want = st == AC_WORKING || st == AC_RUNNING; /* moving along: nothing for the person to do yet */
+        if (ui_row_dimmed(&s) != want) fail(__func__, "%s: dimmed %d", ac_status_name((ac_status_t)st), !want);
+        s.quiet = true;
+        if (!ui_row_dimmed(&s)) fail(__func__, "%s, quiet: not dimmed", ac_status_name((ac_status_t)st));
+    }
+}
+
+static void test_sub_text(void) {
+    ac_session_t s = make_session(AC_WAITING, false, "PERMISSION PROMPT", "");
+    CHECK_STR(ui_sub_text(&s), "PERMISSION PROMPT");
+    s = make_session(AC_WAITING, false, "PERMISSION PROMPT", "APPROVE THE PUSH");
+    CHECK_STR(ui_sub_text(&s), "APPROVE THE PUSH"); /* what to do beats what it waits for */
+    s = make_session(AC_DONE, false, "PERMISSION PROMPT", "");
+    CHECK_STR(ui_sub_text(&s), ""); /* a reason to wait is only shown while waiting */
+    s = make_session(AC_DONE, false, "", "REVIEW THE DIFF");
+    CHECK_STR(ui_sub_text(&s), "REVIEW THE DIFF");
+}
+
+static void test_elapsed(void) {
+    static const struct {
+        long long seconds;
+        const char *text;
+    } CASES[] = {
+        {-5, "0M"},         {0, "0M"},          {59, "0M"},         {60, "1M"},         {3599, "59M"},
+        {3600, "1H"},       {3659, "1H"},       {3660, "1H1M"},     {7440, "2H4M"},     {86399, "23H59M"},
+        {86400, "1D0H"},    {100800, "1D4H"},   {172799, "1D23H"},  {172800, "2D"},     {30 * 86400, "30D"},
+    };
+    char out[16];
+    for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+        ui_format_elapsed(CASES[i].seconds, out, sizeof(out));
+        if (strcmp(out, CASES[i].text) != 0) fail(__func__, "%lld s is \"%s\", not \"%s\"", CASES[i].seconds, out, CASES[i].text);
+    }
+    char small[3];
+    ui_format_elapsed(86399, small, sizeof(small));
+    CHECK_STR(small, "23"); /* cut to the buffer, not past it */
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "usage: %s FIXTURE_DIR\n", argv[0]);
+        return 2;
+    }
+    test_hub_answers(argv[1]);
+    test_malformed();
+    test_unknown_status();
+    test_over_long();
+    test_wrong_types();
+    test_attention();
+    test_done_to_check();
+    test_dimmed();
+    test_sub_text();
+    test_elapsed();
+    if (failures) {
+        fprintf(stderr, "%d failed\n", failures);
+        return 1;
+    }
+    printf("shared code: all tests pass\n");
+    return 0;
+}

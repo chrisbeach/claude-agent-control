@@ -1,5 +1,7 @@
 #include "pages.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -128,7 +130,9 @@ static esp_err_t screen_handler(httpd_req_t *req) {
 }
 
 /* GET /screenshot (bearer = the device key): the screen as LVGL draws it, raw
- * RGB565 little-endian, 800x480, row by row. sim/render.py --raw makes a PNG of it. */
+ * RGB565 little-endian, row by row, at the screen's own size, which the X-Screen-Size
+ * header gives as WxH. sim/render.py --raw makes a PNG of it (SIM_SIZE=WxH for a screen
+ * that is not 800x480). */
 static esp_err_t screenshot_handler(httpd_req_t *req) {
     if (!device_http_authorised(req)) return device_http_refuse(req);
     lvgl_port_lock(0);
@@ -137,6 +141,9 @@ static esp_err_t screenshot_handler(httpd_req_t *req) {
     if (!snap) return httpd_resp_send_500(req);
 
     httpd_resp_set_type(req, "application/octet-stream");
+    char size[24];
+    snprintf(size, sizeof(size), "%" PRIu32 "x%" PRIu32, (uint32_t)snap->header.w, (uint32_t)snap->header.h);
+    httpd_resp_set_hdr(req, "X-Screen-Size", size);
     esp_err_t err = ESP_OK;
     uint32_t row_bytes = snap->header.w * 2;
     for (uint32_t y = 0; y < snap->header.h && err == ESP_OK; y += SCREENSHOT_ROWS) {

@@ -10,6 +10,8 @@ static const char *const STATUS_NAMES[AC_STATUS_COUNT] = {
     [AC_DONE] = "done",       [AC_FAILED] = "failed",   [AC_STOPPED] = "stopped",
 };
 
+const char *ac_status_name(ac_status_t status) { return (unsigned)status < AC_STATUS_COUNT ? STATUS_NAMES[status] : "?"; }
+
 static const cJSON *get(const cJSON *obj, const char *key) { return cJSON_GetObjectItemCaseSensitive(obj, key); }
 
 static void copy_string(char *dst, size_t dst_len, const cJSON *item) {

@@ -2,7 +2,14 @@
 """Renders every scene to out/*.png plus a side-by-side sheet. Run via `make png`.
 `render.py --gif` plays the demos through the simulator's touch screen instead and saves each as
 out/<demo>.gif, a circle marking where the finger touched. Run via `make gif`.
-`render.py --raw FILE OUT.png` converts one raw RGB565 frame instead (a device /screenshot)."""
+`render.py --raw FILE OUT.png` converts one raw RGB565 frame instead (a device /screenshot).
+`render.py --check golden.sha256` renders the PNGs and checks each one's pixels against the file, and
+`render.py --golden golden.sha256` writes it. Run via `make check-png` and `make golden`.
+The screen's size is SIM_SIZE=WIDTHxHEIGHT in the environment, else the 800x480 of the board the
+README shows (../src/boards/waveshare_esp32s3_touch_lcd_7.h): for drawing the UI at another board's
+size, and for --raw on another board's /screenshot."""
+import hashlib
+import os
 import pathlib
 import subprocess
 import sys
@@ -11,7 +18,8 @@ from PIL import Image, ImageDraw
 
 HERE = pathlib.Path(__file__).parent
 OUT = HERE / "out"
-W, H = 800, 480
+SIZE = os.environ.get("SIM_SIZE") or "800x480"
+W, H = (int(n) for n in SIZE.split("x"))
 # scene -> (fixture or link state, action)
 SCENES = {
     "calm": ("fixtures/fleet_calm.json", "none"),
@@ -61,7 +69,7 @@ def rgb565_to_image(raw: bytes) -> Image.Image:
 def render(scene: str) -> Image.Image:
     what, action = SCENES[scene]
     raw = OUT / f"{scene}.raw"
-    subprocess.run([str(HERE / "build/sim"), what, action, str(raw)], check=True, cwd=HERE, stdout=subprocess.DEVNULL)
+    subprocess.run([str(HERE / "build/sim"), SIZE, what, action, str(raw)], check=True, cwd=HERE, stdout=subprocess.DEVNULL)
     img = rgb565_to_image(raw.read_bytes())
     raw.unlink()
     return img
@@ -71,7 +79,7 @@ def play(demo: str) -> tuple[list[Image.Image], list[tuple[int, int, int, int]]]
     """The demo's frames, and its touches as (first frame, last frame, x, y)."""
     fixture, steps = DEMOS[demo]
     raw = OUT / f"{demo}.raw"
-    run = subprocess.run([str(HERE / "build/sim"), fixture, "play:" + steps, str(raw)],
+    run = subprocess.run([str(HERE / "build/sim"), SIZE, fixture, "play:" + steps, str(raw)],
                          check=True, cwd=HERE, capture_output=True, text=True)
     data = raw.read_bytes()
     raw.unlink()
@@ -123,12 +131,39 @@ def sheet(images, path, scale=0.5):
     canvas.save(path)
 
 
+def pixels_sha256(img: Image.Image) -> str:
+    """Of the pixels, not the PNG file: the file's bytes change with the zlib and Pillow that wrote it."""
+    return hashlib.sha256(img.tobytes()).hexdigest()
+
+
+GOLDEN_HEADER = ("# sha256 of each screenshot's pixels (RGB, row by row), not of its PNG file, at 800x480 in UTC:\n"
+                 "# `make check-png` checks them and `make golden` writes them afresh\n")
+
+
+def check(rendered, path):
+    want = {}
+    for line in path.read_text().splitlines():
+        if line and not line.startswith("#"):
+            digest, name = line.split()
+            want[name] = digest
+    got = {f"{scene}.png": pixels_sha256(img) for scene, img in rendered}
+    bad = sorted(name for name in got.keys() | want.keys() if got.get(name) != want.get(name))
+    for name in bad:
+        print(f"{name}: {'not in ' + path.name if name not in want else 'not drawn' if name not in got else 'pixels differ'}")
+    print(f"{len(got) - len(bad)} of {len(got)} screenshots as {path.name} has them")
+    return 1 if bad else 0
+
+
 def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "--raw":
-        rgb565_to_image(pathlib.Path(sys.argv[2]).read_bytes()[: W * H * 2]).save(sys.argv[3])
+    args = sys.argv[1:]
+    if len(args) == 3 and args[0] == "--raw":
+        rgb565_to_image(pathlib.Path(args[1]).read_bytes()[: W * H * 2]).save(args[2])
         return 0
+    if not (args == [] or args == ["--gif"] or (len(args) == 2 and args[0] in ("--check", "--golden"))):
+        print(__doc__, file=sys.stderr)
+        return 2
     OUT.mkdir(exist_ok=True)
-    if sys.argv[1:] == ["--gif"]:
+    if args == ["--gif"]:
         for demo in DEMOS:
             frames, touches = play(demo)
             mark_touches(frames, touches)
@@ -142,6 +177,12 @@ def main():
         rendered.append((scene, img))
     sheet(rendered, OUT / "all-states.png", 0.5)
     print(f"wrote {len(rendered)} screenshots to {OUT}")
+    if args[:1] == ["--check"]:
+        return check(rendered, pathlib.Path(args[1]))
+    if args[:1] == ["--golden"]:
+        lines = [f"{pixels_sha256(img)}  {scene}.png\n" for scene, img in rendered]
+        pathlib.Path(args[1]).write_text(GOLDEN_HEADER + "".join(lines))
+        print(f"wrote {args[1]}")
     return 0
 
 

@@ -50,7 +50,7 @@ jobs:
         run: >
           docker run --rm -v "$PWD:/repo:ro" -w /repo/firmware/tools -e PYTHONDONTWRITEBYTECODE=1
           python:3.9-slim python -m unittest -v test_board_settings
-      - run: bash -n install.sh firmware/pio hub/run.sh hub/bootstrap-host.sh desktop/install.sh
+      - run: bash -n install.sh firmware/pio hub/run.sh desktop/install.sh
 
   probe-tests:
     name: Probe tests (Python ${{ matrix.python }})

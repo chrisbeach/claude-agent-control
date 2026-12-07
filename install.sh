@@ -312,7 +312,7 @@ install_hub() {
         ok "Showing the machines in your hub/.env: $hosts"
     fi
 
-    local shown_here=0 reachable=""
+    local shown_here=0
     for host in $(printf '%s' "$hosts" | tr ',' ' '); do
         if [ "$host" = "$THIS" ]; then
             shown_here=1
@@ -323,19 +323,16 @@ install_hub() {
 
     if [ -n "$others" ]; then
         step "The hub: the other machines"
-        for host in $others; do
-            if ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$host" true 2>/dev/null; then
-                ok "$host: ssh works"
-                reachable="$reachable $host"
-            else
+        for host in $others; do  # the probe is piped to the python3 an ssh command finds there: nothing is installed
+            if ! ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$host" true 2>/dev/null; then
                 warn "$host: \"ssh $host true\" does not work without a prompt, so the display will show it as OFF."
                 warn "  Set up key-based login (ssh-copy-id $host) and accept its host key once by hand."
+            elif ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$host" 'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))"' 2>/dev/null; then
+                ok "$host: ssh works, and so does its python3"
+            else
+                warn "$host: ssh works, but \"ssh $host python3\" is not Python 3.8 or later, which the hub runs there; the display will show it as OFF."
             fi
         done
-        if [ -n "$reachable" ] && confirm "Give them the Claude Agent SDK, for titles and to-do lines? (a venv in their ~/.local/share/agent-control, no sudo)" y; then
-            # shellcheck disable=SC2086  # one word per host
-            "$HUB/bootstrap-host.sh" $reachable || warn "Those machines' sessions will be listed by name only (see hub/README.md, \"Titles on other machines\")."
-        fi
     fi
 
     if [ "$shown_here" = 1 ]; then

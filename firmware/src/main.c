@@ -26,6 +26,8 @@
 
 static const char *TAG = "main";
 
+_Static_assert(sizeof(AC_DEVICE_KEY) - 1 <= DEVICE_KEY_MAX, "secrets.ini's device_key is longer than DEVICE_KEY_MAX");
+
 #define LONG_POLL_SECONDS 25           /* the hub holds the request this long when nothing changes */
 #define LONG_POLL_TIMEOUT_MS ((LONG_POLL_SECONDS + 15) * 1000)
 #define RETRY_SECONDS 3                /* after a failed request */

@@ -9,7 +9,12 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 
-/* Starts mDNS and the server; `bearer` (the hub's device key) must outlive it. */
+/* The longest device key there is: tools/board_settings.py lets secrets.ini hold 1 to 128 characters.
+ * Every buffer that holds the key, or an Authorization header with it, is sized from this. */
+#define DEVICE_KEY_MAX 128
+
+/* Starts mDNS and the server, checking bearers against `bearer` (the hub's device key, kept as a copy):
+ * ESP_ERR_INVALID_ARG when that is empty or longer than DEVICE_KEY_MAX. */
 esp_err_t device_http_start(const char *bearer, const char *hostname, httpd_handle_t *server);
 
 /* Whether the request carries "Authorization: Bearer <the device key>". */

@@ -17,6 +17,7 @@
 #include "esp_lvgl_port.h"
 #include "lv_mem_psram.h"
 #include "ota.h"
+#include "setup.h"
 #include "ui.h"
 
 #define SCREENSHOT_ROWS 8 /* rows per chunk of GET /screenshot */
@@ -78,6 +79,7 @@ static esp_err_t status_handler(httpd_req_t *req) {
         cJSON_AddNumberToObject(json, "touch_y", pt.y);
     }
     cJSON_AddBoolToObject(json, "update_in_progress", ota_in_progress());
+    cJSON_AddBoolToObject(json, "setup_mode", setup_active()); /* its own access point is open (setup.c) */
 
     esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     esp_netif_ip_info_t ip;

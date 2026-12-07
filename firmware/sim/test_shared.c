@@ -1,5 +1,5 @@
-/* Tests of the shared code LVGL has no part in: fleet.c's parse of the hub's /api/fleet answer, and
- * ui_rules.c. Built with the address and undefined-behaviour sanitizers, so a write past a buffer
+/* Tests of the shared code LVGL has no part in: fleet.c's parse of the hub's /api/fleet answer,
+ * ui_rules.c, and settings_rules.c and setup_rules.c (the board's settings, its setup page, its captive DNS). Built with the address and undefined-behaviour sanitizers, so a write past a buffer
  * fails here rather than on the board.
  *   test_shared DIR    DIR holds test_fixtures.py's <name>.json and <name>.expect pairs
  * Run via `make test`. */
@@ -10,6 +10,8 @@
 #include <string.h>
 
 #include "fleet.h"
+#include "settings_rules.h"
+#include "setup_rules.h"
 #include "ui_rules.h"
 
 static int failures;
@@ -44,7 +46,7 @@ static char *dump(const ac_model_t *m) {
     static char out[64 * 1024];
     size_t n = 0;
 #define OUT(...) n += (size_t)snprintf(out + n, sizeof(out) - n, __VA_ARGS__)
-    OUT("rev=%s\nnow=%lld\ncounts=%d %d %d\n", m->rev, (long long)m->now, m->working, m->waiting, m->done);
+    OUT("rev=%s\nnow=%lld\ntz=%s\ncounts=%d %d %d\n", m->rev, (long long)m->now, m->tz, m->working, m->waiting, m->done);
     for (int i = 0; i < m->n_usage; i++) OUT("usage.%d=%s %d\n", i, m->usage[i].label, m->usage[i].percent);
     for (int i = 0; i < m->n_hosts; i++) {
         const ac_host_t *h = &m->hosts[i];
@@ -211,6 +213,23 @@ static void test_wrong_types(void) {
     CHECK_STR(model.usage[0].label, "5H");
 }
 
+static void test_time_zone(void) {
+    char err[64], json[256], tz[80];
+    CHECK(parse("{\"now\": 1, \"tz\": \"CET-1CEST,M3.5.0,M10.5.0/3\", \"counts\": {}, \"hosts\": [], \"sessions\": []}", err, sizeof(err)));
+    CHECK_STR(model.tz, "CET-1CEST,M3.5.0,M10.5.0/3");
+    CHECK(parse("{\"now\": 1, \"tz\": 0, \"counts\": {}, \"hosts\": [], \"sessions\": []}", err, sizeof(err)));
+    CHECK_STR(model.tz, "");
+    memset(tz, 'A', sizeof(model.tz)); /* one longer than fits: left out, not cut into another zone */
+    tz[sizeof(model.tz)] = '\0';
+    snprintf(json, sizeof(json), "{\"now\": 1, \"tz\": \"%s\", \"counts\": {}, \"hosts\": [], \"sessions\": []}", tz);
+    CHECK(parse(json, err, sizeof(err)));
+    CHECK_STR(model.tz, "");
+    tz[sizeof(model.tz) - 1] = '\0';
+    snprintf(json, sizeof(json), "{\"now\": 1, \"tz\": \"%s\", \"counts\": {}, \"hosts\": [], \"sessions\": []}", tz);
+    CHECK(parse(json, err, sizeof(err)));
+    CHECK_STR(model.tz, tz);
+}
+
 /* ---- ui_rules.c ---------------------------------------------------------------- */
 
 static ac_session_t make_session(ac_status_t status, bool quiet, const char *detail, const char *todo) {
@@ -289,6 +308,126 @@ static void test_elapsed(void) {
     CHECK_STR(small, "23"); /* cut to the buffer, not past it */
 }
 
+/* ---- settings_rules.c: the values (tools/test_board_settings.py checks the rules against board_settings.py's) */
+
+static void test_settings(void) {
+    char why[128], text[SETTING_TEXT_MAX];
+    static settings_t settings;
+    for (int i = 0; i < SETTING_COUNT; i++) CHECK(setting_find(setting_name(i)) == i);
+    CHECK(setting_find("wifi") == -1);
+    CHECK(setting_secret(SETTING_WIFI_PASSWORD) && setting_secret(SETTING_DEVICE_KEY) && !setting_secret(SETTING_WIFI_SSID));
+    char longest[AC_DEVICE_KEY_MAX + 2];
+    memset(longest, 'k', AC_DEVICE_KEY_MAX);
+    longest[AC_DEVICE_KEY_MAX] = '\0';
+    CHECK(setting_check(SETTING_DEVICE_KEY, longest, why, sizeof(why)));
+    setting_put(&settings, SETTING_DEVICE_KEY, longest);
+    CHECK_STR(setting_get(&settings, SETTING_DEVICE_KEY, text), longest); /* the longest key fits its field */
+    strcat(longest, "k");
+    CHECK(!setting_check(SETTING_DEVICE_KEY, longest, why, sizeof(why)));
+    CHECK(setting_check(SETTING_LEDS_GPIO, "-1", why, sizeof(why)));
+    setting_put(&settings, SETTING_LEDS_GPIO, "-1");
+    CHECK(settings.leds_gpio == -1);
+    CHECK_STR(setting_get(&settings, SETTING_LEDS_GPIO, text), "-1");
+    setting_put(&settings, SETTING_ROTATE_180, "001");
+    CHECK(settings.rotate_180 == 1);
+    CHECK(!setting_check(SETTING_LEDS_GPIO, "99999999999999999999", why, sizeof(why)));
+    CHECK(strstr(why, "-1 to 48") != NULL);
+    CHECK(!setting_check(SETTING_WIFI_SSID, "", why, sizeof(why))); /* empty is never a value: only not set */
+    CHECK(setting_check(SETTING_TIMEZONE, "auto", why, sizeof(why)));
+    char small[8];
+    CHECK(!setting_check(SETTING_HUB_URL, "ftp://x", small, sizeof(small)));
+    CHECK(strlen(small) == sizeof(small) - 1); /* the reason is cut to its buffer */
+}
+
+/* ---- setup_rules.c ----------------------------------------------------------------- */
+
+static void test_form(void) {
+    char out[16];
+    const char *body = "wifi_ssid=My+Net%21&wifi_password=&ab=1&a=2&a=3&pct=%41%4a%6b&bad=%4&nul=%00&cut=%";
+    CHECK(form_value(body, "wifi_ssid", out, sizeof(out)) == FORM_FOUND);
+    CHECK_STR(out, "My Net!");
+    CHECK(form_value(body, "wifi_password", out, sizeof(out)) == FORM_FOUND);
+    CHECK_STR(out, "");
+    CHECK(form_value(body, "a", out, sizeof(out)) == FORM_FOUND); /* not "ab", and the first of two */
+    CHECK_STR(out, "2");
+    CHECK(form_value(body, "pct", out, sizeof(out)) == FORM_FOUND);
+    CHECK_STR(out, "AJk");
+    CHECK(form_value(body, "hub_url", out, sizeof(out)) == FORM_ABSENT);
+    CHECK(form_value(body, "wifi", out, sizeof(out)) == FORM_ABSENT);
+    CHECK(form_value(body, "bad", out, sizeof(out)) == FORM_BAD);
+    CHECK(form_value(body, "nul", out, sizeof(out)) == FORM_BAD); /* a NUL would cut the value short unseen */
+    CHECK(form_value(body, "cut", out, sizeof(out)) == FORM_BAD);
+    char fits[4];
+    CHECK(form_value("k=abc&l=abcd", "k", fits, sizeof(fits)) == FORM_FOUND);
+    CHECK_STR(fits, "abc");
+    CHECK(form_value("k=abc&l=abcd", "l", fits, sizeof(fits)) == FORM_BAD); /* too long is not cut */
+    CHECK(form_value("", "k", fits, sizeof(fits)) == FORM_ABSENT);
+    CHECK(form_value("k", "k", fits, sizeof(fits)) == FORM_ABSENT);
+    CHECK(form_value("&&k=1", "k", fits, sizeof(fits)) == FORM_FOUND);
+}
+
+static void test_html_escape(void) {
+    char out[64];
+    CHECK(html_escape("a<b>&\"c'd", out, sizeof(out)) == strlen("a&lt;b&gt;&amp;&quot;c&#39;d"));
+    CHECK_STR(out, "a&lt;b&gt;&amp;&quot;c&#39;d");
+    char small[8];
+    html_escape("ab<cd", small, sizeof(small)); /* "ab&lt;" fits 6 + NUL; "c" too, then the end */
+    CHECK_STR(small, "ab&lt;c");
+    html_escape("abcde<", small, sizeof(small)); /* a reference is left out whole, not cut */
+    CHECK_STR(small, "abcde");
+    CHECK(html_escape("x", small, 0) == 0);
+}
+
+/* A query as a phone sends it: id 0x1234, recursion desired, one question. */
+static size_t make_query(uint8_t *q, const char *name, unsigned type) {
+    static const uint8_t header[12] = {0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0};
+    memcpy(q, header, sizeof(header));
+    size_t at = sizeof(header);
+    for (const char *label = name; *label;) {
+        size_t n = strcspn(label, ".");
+        q[at++] = (uint8_t)n;
+        memcpy(q + at, label, n);
+        at += n;
+        label += n + (label[n] == '.');
+    }
+    q[at++] = 0;
+    q[at++] = 0, q[at++] = (uint8_t)type, q[at++] = 0, q[at++] = 1;
+    return at;
+}
+
+static void test_dns_answer(void) {
+    uint8_t q[128], a[160];
+    const uint8_t ip[4] = {192, 168, 4, 1};
+    uint32_t address;
+    memcpy(&address, ip, 4); /* network order: as inet_addr() gives it */
+    size_t n = make_query(q, "captive.apple.com", 1), got = dns_answer(q, n, address, a, sizeof(a));
+    CHECK(got == n + 16);
+    CHECK(a[0] == 0x12 && a[1] == 0x34);         /* its id */
+    CHECK(a[2] == 0x85 && a[3] == 0x00);         /* a response, authoritative, recursion desired kept; no error */
+    CHECK(a[5] == 1 && a[7] == 1 && a[9] == 0 && a[11] == 0);
+    CHECK(memcmp(a + 12, q + 12, n - 12) == 0);  /* the question */
+    CHECK(a[n] == 0xc0 && a[n + 1] == 12);       /* the answer's name: the question's */
+    CHECK(a[n + 3] == 1 && a[n + 5] == 1 && a[n + 11] == 4);
+    CHECK(memcmp(a + n + 12, ip, 4) == 0);
+    n = make_query(q, "connectivitycheck.gstatic.com", 28); /* AAAA: no answer, and no error */
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == n);
+    CHECK(a[7] == 0 && (a[3] & 0x0f) == 0);
+    n = make_query(q, "x.local", 1);
+    CHECK(dns_answer(q, n - 1, address, a, sizeof(a)) == 0); /* cut short */
+    CHECK(dns_answer(q, n, address, a, n + 15) == 0);       /* no room for the answer */
+    q[2] |= 0x80;
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);    /* a response, not a query */
+    n = make_query(q, "x.local", 1);
+    q[5] = 2;
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);    /* two questions */
+    n = make_query(q, "x.local", 1);
+    q[12] = 0xc0;
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);    /* a pointer in a question */
+    CHECK(dns_answer(q, 5, address, a, sizeof(a)) == 0);
+    q[12] = 60; /* a label running past the end */
+    CHECK(dns_answer(q, n, address, a, sizeof(a)) == 0);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s FIXTURE_DIR\n", argv[0]);
@@ -299,11 +438,16 @@ int main(int argc, char **argv) {
     test_unknown_status();
     test_over_long();
     test_wrong_types();
+    test_time_zone();
     test_attention();
     test_done_to_check();
     test_dimmed();
     test_sub_text();
     test_elapsed();
+    test_settings();
+    test_form();
+    test_html_escape();
+    test_dns_answer();
     if (failures) {
         fprintf(stderr, "%d failed\n", failures);
         return 1;

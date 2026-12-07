@@ -5,7 +5,7 @@ shows on the display as a clipped word or a missing session, never as an error: 
 import pathlib
 import re
 
-from agent_control import fleet
+from agent_control import config, fleet
 
 SHARED = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "shared"
 
@@ -59,6 +59,12 @@ def test_the_texts_not_cut_by_a_limit_fit_too():
     assert len(fleet.revision({"sessions": []})) + 1 <= MODEL["rev"]
     for label in fleet.USAGE_LABELS.values():
         assert len(label) <= fleet.USAGE_LABEL_CHARS
+
+
+def test_the_time_zone_fits():
+    """/api/fleet's "tz": the longest the hub's settings allow, whole in the model (fleet.c leaves out one that is not)."""
+    longest = max(n for n in range(1, 256) if config.POSIX_TZ.match("A" * n))
+    assert longest + 1 <= MODEL["tz"]
 
 
 def test_the_state_names_match():

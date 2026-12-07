@@ -18,6 +18,7 @@ typedef enum {
     UI_LINK_OK,        /* showing fresh state */
     UI_LINK_LOST,      /* had state, now cannot reach the hub: the list is withdrawn, never left stale */
     UI_LINK_ERROR,     /* the hub answered with an error: detail = its message */
+    UI_LINK_SETUP,     /* the board needs settings it has not got: detail = how to give it them */
 } ui_link_t;
 
 /* `ttf` is Antonio Bold, the one face on the screen. The screen is laid out to the size of
@@ -45,6 +46,10 @@ bool ui_status_pulses(ac_status_t status);
 /* The pulse's opacity at LVGL tick `ms` (lv_tick_get()). Every pulsing pill and the LED (leds.c) read
  * this one clock, so they rise and fall together however late each began. Pure: safe from any task. */
 uint8_t ui_pulse_opa(uint32_t ms);
+
+/* How long the firmware waits for the hub's answer to a tap (its own HTTP timeout): the hub gives the command
+ * a tap sets off 10 s on the far PC, then answers anyway. The row shows the request as under way a little longer. */
+#define UI_REQUEST_TIMEOUT_MS 20000
 
 /* A tap on a session highlights its row and asks for its window to be raised:
  * `handler` gets the session's key, in LVGL's context, so it must only queue the

@@ -13,6 +13,7 @@ from agent_control import fleet  # noqa: E402  (fleet.py is plain Python: no pac
 
 NOW = 1795049400
 LONG = "a very long line of text that runs on well past anything the display has room for " * 3
+TZ = "<+0545>-05:45<+0645>-06:45,M3.5.0/+001:30:00,M10.5.0/+002:45:00"  # as long as the hub sends one: 63
 USAGE_LABELS = {"seven_day": "WEEK", "seven_day_fable": "FABLE", "five_hour": "5H", "one_more": "EXTRA"}  # one past MAX_USAGE
 
 
@@ -60,14 +61,14 @@ def empty_fleet():
     return fleet.build([fleet.HostSnapshot("devbox", at=NOW)], fleet.Tracker(), None, NOW)
 
 
-def answer(body):
-    """/api/fleet's answer, as hub.py serves it."""
-    return {"rev": fleet.revision(body), "now": NOW, **body}
+def answer(body, tz=None):
+    """/api/fleet's answer, as hub.py serves it: with "tz" when the hub knows its time zone."""
+    return {"rev": fleet.revision(body), "now": NOW, **({"tz": tz} if tz else {}), **body}
 
 
 def expect(a):
     """The model fleet.c must make of answer `a`, line by line, as test_shared.c's dump() prints it."""
-    lines = [f"rev={a['rev']}", f"now={a['now']}",
+    lines = [f"rev={a['rev']}", f"now={a['now']}", f"tz={a.get('tz', '')}",
              f"counts={a['counts']['working']} {a['counts']['waiting']} {a['counts']['done']}"]
     lines += [f"usage.{i}={u['label']} {u['percent']}" for i, u in enumerate(a["usage"])]
     lines += [f"host.{i}={h['name']} up={int(h['up'])} sessions={h['sessions']} waiting={h['waiting']}" for i, h in enumerate(a["hosts"])]
@@ -81,8 +82,9 @@ def expect(a):
 def main():
     out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    for name, body in {"max": max_fleet(), "empty": empty_fleet()}.items():
-        a = answer(body)
+    assert len(TZ) == 63
+    for name, (body, tz) in {"max": (max_fleet(), TZ), "empty": (empty_fleet(), None)}.items():
+        a = answer(body, tz)
         (out / f"{name}.json").write_text(json.dumps(a, indent=1))
         (out / f"{name}.expect").write_text(expect(a))
     return 0

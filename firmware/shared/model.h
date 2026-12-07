@@ -49,6 +49,7 @@ typedef struct {
 typedef struct {
     char rev[20];     /* hub's digest of this state; echoed back so the next poll can wait for a change */
     int64_t now;      /* the hub's clock when it answered: the display's only clock */
+    char tz[64];      /* the hub's time zone, a POSIX TZ string of at most 63 characters; empty = not sent */
     int working, waiting, done;
     int n_usage;      /* the Claude plan's allowance windows; none when the hub has no fresh figure */
     ac_usage_t usage[AC_MAX_USAGE];

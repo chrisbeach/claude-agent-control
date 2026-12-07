@@ -5,12 +5,12 @@
 #include <string.h>
 #include <time.h>
 
-#include "ac_settings.h" /* secrets.ini, as settings_header.py wrote it out for this build */
 #include "board.h"
 #include "cJSON.h"
 #include "device_http.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "fetch.h"
 #include "fleet.h"
@@ -21,12 +21,12 @@
 #include "leds.h"
 #include "ota.h"
 #include "pages.h"
+#include "settings.h"
+#include "setup.h"
 #include "ui.h"
 #include "wifi.h"
 
 static const char *TAG = "main";
-
-_Static_assert(sizeof(AC_DEVICE_KEY) - 1 <= DEVICE_KEY_MAX, "secrets.ini's device_key is longer than DEVICE_KEY_MAX");
 
 #define LONG_POLL_SECONDS 25           /* the hub holds the request this long when nothing changes */
 #define LONG_POLL_TIMEOUT_MS ((LONG_POLL_SECONDS + 15) * 1000)
@@ -46,7 +46,7 @@ static ac_model_t fresh; /* ~7 KB: static, never on a task stack */
 static char rev[sizeof(fresh.rev)];
 static bool have_model;
 static int64_t last_good_us;
-static fetch_session_t session = {.bearer = AC_DEVICE_KEY};
+static fetch_session_t session; /* its bearer: the device key, once the settings are read */
 static bool backlight_on;
 static bool screen_off; /* POST /screen?on=0 (pages.c): dark and deaf to touch until on=1, or a restart */
 static QueueHandle_t request_queue; /* taps waiting to be sent to the hub: a session's key, or "" for the "+" */
@@ -123,13 +123,14 @@ static void url_encode(const char *text, char *out) {
  * hand the hub holds the request until the fleet changes or LONG_POLL_SECONDS
  * pass; the first call (no rev) answers at once. */
 static bool fetch_once(void) {
-    char url[sizeof(AC_HUB_URL) + sizeof("/api/fleet?rev=&wait=") + ENCODED_LEN(sizeof(rev)) + 12]; /* 12: an int */
+    const char *hub = settings_get()->hub_url;
+    char url[AC_HUB_URL_MAX + sizeof("/api/fleet?rev=&wait=") + ENCODED_LEN(sizeof(rev)) + 12]; /* 12: an int */
     if (have_model && rev[0]) {
         char encoded[ENCODED_LEN(sizeof(rev))];
         url_encode(rev, encoded);
-        snprintf(url, sizeof(url), "%s/api/fleet?rev=%s&wait=%d", AC_HUB_URL, encoded, LONG_POLL_SECONDS);
+        snprintf(url, sizeof(url), "%s/api/fleet?rev=%s&wait=%d", hub, encoded, LONG_POLL_SECONDS);
     } else {
-        snprintf(url, sizeof(url), "%s/api/fleet", AC_HUB_URL);
+        snprintf(url, sizeof(url), "%s/api/fleet", hub);
     }
     fetch_result_t result;
     if (fetch_session_get(&session, url, MAX_FLEET_BODY, LONG_POLL_TIMEOUT_MS, &result) != ESP_OK) {
@@ -154,6 +155,7 @@ static bool fetch_once(void) {
     have_model = true;
     last_good_us = esp_timer_get_time();
     ota_confirm(); /* the new build works end to end: keep it */
+    if (fresh.tz[0]) settings_zone(fresh.tz); /* before the screen draws the clock in it */
     lvgl_port_lock(0);
     ui_set_model(&fresh); /* also when unchanged: every answer resets the screen's clock */
     lvgl_port_unlock();
@@ -161,14 +163,25 @@ static bool fetch_once(void) {
     return true;
 }
 
+/* On Wi-Fi, but with no hub to ask (a board set up only so far): where its settings page is. */
+static void show_no_hub(void) {
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip);
+    char detail[96];
+    snprintf(detail, sizeof(detail), "OPEN HTTP://" IPSTR "/ TO GIVE IT THE HUB'S ADDRESS AND DEVICE KEY", IP2STR(&ip.ip));
+    show_link(UI_LINK_SETUP, detail);
+}
+
 static void fetch_task(void *arg) {
     (void)arg;
+    const settings_t *settings = settings_get();
+    bool have_hub = settings->hub_url[0] && settings->device_key[0];
     bool was_connected = false;
     while (true) {
         if (!wifi_connected()) {
             if (was_connected) {
                 fetch_session_close(&session);
-                show_link(have_model ? UI_LINK_LOST : UI_LINK_WIFI, have_model ? NULL : AC_WIFI_SSID);
+                show_link(have_model ? UI_LINK_LOST : UI_LINK_WIFI, have_model ? NULL : settings->wifi_ssid);
             }
             was_connected = false;
             vTaskDelay(pdMS_TO_TICKS(1000));
@@ -176,7 +189,12 @@ static void fetch_task(void *arg) {
         }
         if (!was_connected) {
             was_connected = true;
-            if (!have_model) show_link(UI_LINK_FETCHING, NULL);
+            if (!have_hub) show_no_hub();
+            else if (!have_model) show_link(UI_LINK_FETCHING, NULL);
+        }
+        if (!have_hub) { /* until the settings page gives it one and it restarts */
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
         }
         bool ok = fetch_once();
         vTaskDelay(pdMS_TO_TICKS(ok ? 100 : RETRY_SECONDS * 1000)); /* straight back into the next long poll */
@@ -203,19 +221,20 @@ static void on_new(void) { on_request(""); }
 static void request_task(void *arg) {
     (void)arg;
     char key[KEY_LEN], encoded[ENCODED_LEN(KEY_LEN)], message[100];
-    char url[sizeof(AC_HUB_URL) + sizeof("/api/focus?key=") + sizeof(encoded)]; /* never cut short */
+    char url[AC_HUB_URL_MAX + sizeof("/api/focus?key=") + sizeof(encoded)]; /* never cut short */
+    const settings_t *settings = settings_get();
     while (true) {
         xQueueReceive(request_queue, key, portMAX_DELAY);
         if (key[0]) {
             url_encode(key, encoded);
-            snprintf(url, sizeof(url), "%s/api/focus?key=%s", AC_HUB_URL, encoded);
+            snprintf(url, sizeof(url), "%s/api/focus?key=%s", settings->hub_url, encoded);
         } else {
-            snprintf(url, sizeof(url), "%s/api/new", AC_HUB_URL);
+            snprintf(url, sizeof(url), "%s/api/new", settings->hub_url);
         }
         bool ok = false;
         snprintf(message, sizeof(message), "NO ANSWER FROM THE HUB");
         fetch_result_t result;
-        if (fetch_post(url, AC_DEVICE_KEY, MAX_ANSWER_BODY, &result) == ESP_OK) {
+        if (fetch_post(url, settings->device_key, MAX_ANSWER_BODY, UI_REQUEST_TIMEOUT_MS, &result) == ESP_OK) {
             cJSON *json = result.status == 200 ? cJSON_ParseWithLength(result.body, result.length) : NULL;
             const cJSON *said = cJSON_GetObjectItemCaseSensitive(json, "message");
             if (cJSON_IsString(said)) {
@@ -250,20 +269,25 @@ static void set_screen_off(bool off) {
 
 static bool screen_is_off(void) { return screen_off; }
 
+/* setup.c's line for the screen: how to reach the settings page. */
+static void show_setup(const char *detail) { show_link(UI_LINK_SETUP, detail); }
+
 void app_main(void) {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
         ESP_ERROR_CHECK(nvs_flash_init());
     }
-    setenv("TZ", AC_TIMEZONE, 1); /* secrets.ini `timezone`: the hub's clock is shown in it */
-    tzset();
+    settings_load(); /* secrets.ini's, with what has been stored on the board over them */
+    const settings_t *settings = settings_get();
+    session.bearer = settings->device_key;
 
     request_queue = xQueueCreate(2, KEY_LEN);
-    ESP_ERROR_CHECK(board_init());
+    ESP_ERROR_CHECK(board_init(settings->rotate_180));
+    settings_zone(NULL); /* the hub's clock is shown in it */
     lvgl_port_lock(0);
     ui_init(antonio_start, (size_t)(antonio_end - antonio_start));
-    ui_set_link(UI_LINK_WIFI, AC_WIFI_SSID);
+    ui_set_link(UI_LINK_WIFI, settings->wifi_ssid);
     ui_set_focus_handler(on_request);
     ui_set_new_handler(on_new);
     lv_timer_create(backlight_timer, 1000, NULL);
@@ -272,16 +296,19 @@ void app_main(void) {
     board_backlight(true);
     backlight_on = true;
 
-    ESP_ERROR_CHECK(wifi_start(AC_WIFI_SSID, AC_WIFI_PASSWORD, AC_HOSTNAME));
+    ESP_ERROR_CHECK(wifi_start(settings->wifi_ssid, settings->wifi_password, settings->hostname));
     httpd_handle_t http;
-    ESP_ERROR_CHECK(device_http_start(AC_DEVICE_KEY, AC_HOSTNAME, &http));
+    device_http_set_key(settings->device_key);
+    ESP_ERROR_CHECK(device_http_start(settings->hostname, &http));
     ESP_ERROR_CHECK(ota_start(http, OTA_CONFIRM_SECONDS));
     static const pages_screen_t screen = {.set_off = set_screen_off, .is_off = screen_is_off};
-    ESP_ERROR_CHECK(pages_start(http, AC_HOSTNAME, &screen));
-#if AC_LEDS_GPIO >= 0
-    err = leds_start(http); /* the optional LEDs: never worth stopping the panel for */
-    if (err != ESP_OK) ESP_LOGW(TAG, "leds: %s", esp_err_to_name(err));
-#endif
+    ESP_ERROR_CHECK(pages_start(http, settings->hostname, &screen));
+    ESP_ERROR_CHECK(settings_start(http));
+    ESP_ERROR_CHECK(setup_start(http, show_setup));
+    if (settings->leds_gpio >= 0) {
+        err = leds_start(http, settings->leds_gpio, settings->leds_reversed); /* the optional LEDs: never worth stopping the panel for */
+        if (err != ESP_OK) ESP_LOGW(TAG, "leds: %s", esp_err_to_name(err));
+    }
 
     xTaskCreatePinnedToCore(fetch_task, "fetch", 12 * 1024, NULL, 3, NULL, 0);
     xTaskCreatePinnedToCore(request_task, "request", 8 * 1024, NULL, 3, NULL, 0);

@@ -1,5 +1,5 @@
 /* Headless renderer: draws the UI once into an RGB565 buffer and writes it raw.
- *   sim WxH <fixture.json | wifi | fetching | lost | error> <none | tap:ROW | raised:ROW | refused:ROW | new | new-opened | new-refused | filter:HOST | scroll:PX> <out.raw>
+ *   sim WxH <fixture.json | wifi | fetching | lost | error | setup> <none | tap:ROW | raised:ROW | refused:ROW | new | new-opened | new-refused | filter:HOST | scroll:PX> <out.raw>
  * WxH is the screen's size: render.py has it (SIM_SIZE), and turns the raw frame into PNGs.
  *
  * Or plays a demo through a simulated touch screen, for the README's animations:
@@ -187,7 +187,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *what = argv[2], *action = argv[3], *out_path = argv[4];
-    if (!getenv("TZ")) setenv("TZ", "UTC0", 1); /* the firmware takes its zone from secrets.ini; here, TZ=... make png */
+    if (!getenv("TZ")) setenv("TZ", "UTC0", 1); /* the firmware takes its zone from its settings or the hub; here, TZ=... make png */
     tzset();
 
     lv_init();
@@ -209,6 +209,8 @@ int main(int argc, char **argv) {
         ui_set_link(UI_LINK_WIFI, "MYNETWORK");
     } else if (strcmp(what, "fetching") == 0) {
         ui_set_link(UI_LINK_FETCHING, NULL);
+    } else if (strcmp(what, "setup") == 0) {
+        ui_set_link(UI_LINK_SETUP, "JOIN WI-FI AGENT-CONTROL-1A2B, THEN OPEN 192.168.4.1");
     } else {
         bool lost = strcmp(what, "lost") == 0, error = strcmp(what, "error") == 0;
         load_model(lost || error ? "fixtures/fleet_mixed.json" : what);

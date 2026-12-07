@@ -1,12 +1,14 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
 #include "esp_http_server.h"
 
-/* Lights the optional LEDs (WS2812B on AC_LEDS_GPIO) and adds POST /leds to the given server. */
-esp_err_t leds_start(httpd_handle_t server);
+/* Lights the optional LEDs (WS2812B on `gpio`; `reversed`: LED 0 is the right band) and adds POST /leds
+ * to the given server. */
+esp_err_t leds_start(httpd_handle_t server, int gpio, bool reversed);
 
 /* One colour per band, 0xRRGGBB as on the screen, left band first; 0 = dark. Scaled to the strip's cap,
  * then to the band's `levels` (of 255: full). Bit b of `pulsing` set: band b pulses as a pulsing pill does

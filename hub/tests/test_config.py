@@ -128,3 +128,9 @@ def test_a_focus_command_for_a_host_not_shown_is_warned_about(caplog):
 def test_two_labels_that_share_a_focus_variable_stop_the_hub():
     with pytest.raises(SettingsError, match="FOCUS_COMMAND_<LABEL>"):
         settings(HOSTS="my-mac=a,my.mac=b")
+
+
+def test_protecting_the_status_pages_is_1_or_0():
+    assert settings().protect_status is False and settings(PROTECT_STATUS="1").protect_status is True
+    with pytest.raises(SettingsError, match="AGENT_CONTROL_PROTECT_STATUS"):
+        settings(PROTECT_STATUS="yes")

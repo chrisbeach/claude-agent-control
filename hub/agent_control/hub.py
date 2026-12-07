@@ -9,8 +9,8 @@ JSON line every few seconds; the hub folds the lines into the display's view
     GET /api/fleet[?rev=<rev>&wait=<seconds>]   bearer = the device key; long poll
     POST /api/focus?key=<row key>               bearer = the device key; raise that session's window
     POST /api/new                               bearer = the device key; open a new session on the desktop
-    GET /healthz                                 per-host probe state
-    GET /metrics                                 Prometheus text
+    GET /healthz                                 per-host probe state  } open, or bearer = the device key
+    GET /metrics                                 Prometheus text       } with AGENT_CONTROL_PROTECT_STATUS=1
 
 Run: uvicorn --factory agent_control.hub:create_app --host 0.0.0.0 --port 8767
 
@@ -272,6 +272,10 @@ def create_app(hub=None):
             raise HTTPException(401, "bad or missing bearer token")
         return hub_
 
+    def status_reader(authorization):
+        """The hub, for /healthz and /metrics: open to anyone (a Prometheus scrape) unless the settings protect them."""
+        return device(authorization) if app.state.hub.settings.protect_status else app.state.hub
+
     @app.get("/api/fleet")
     async def api_fleet(rev: str = "", wait: float = 0, authorization: str = Header("")):
         return await device(authorization).fleet_answer(rev, wait)
@@ -285,11 +289,11 @@ def create_app(hub=None):
         return await device(authorization).new_session()
 
     @app.get("/healthz")
-    async def healthz():
-        return app.state.hub.health()
+    async def healthz(authorization: str = Header("")):
+        return status_reader(authorization).health()
 
     @app.get("/metrics", response_class=PlainTextResponse)
-    async def metrics_page():
-        return metrics.render(app.state.hub)
+    async def metrics_page(authorization: str = Header("")):
+        return metrics.render(status_reader(authorization))
 
     return app

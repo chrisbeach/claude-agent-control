@@ -396,3 +396,10 @@ def test_a_plain_name_that_is_this_machine_is_still_probed_here(monkeypatch):
     monkeypatch.setenv("AGENT_CONTROL_HOSTS", f"{socket.gethostname().split('.')[0]},buildbox")
     hub = Hub(Settings.from_env())
     assert [h.is_local for h in hub.hosts] == [True, False] and hub.hosts[1].target == "buildbox"
+
+
+def test_the_status_pages_are_open_unless_protected():
+    async def scenario(hub, client):
+        return [(await client.get(path, headers=headers)).status_code for path in ("/healthz", "/metrics") for headers in ({}, AUTH)]
+    assert run(scenario) == [200, 200, 200, 200]  # an existing Prometheus scrape keeps working
+    assert run(scenario, protect_status=True) == [401, 200, 401, 200]

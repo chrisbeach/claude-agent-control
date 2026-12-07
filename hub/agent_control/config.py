@@ -21,7 +21,7 @@ log = logging.getLogger("agent_control")
 
 PREFIX = "AGENT_CONTROL_"
 SETTINGS = ("HOSTS", "DEVICE_KEY", "DEVICE_KEY_FILE", "PORT", "BIND", "INTERVAL", "NEW_SESSION_HOST",
-            "NEW_SESSION_LAUNCHER", "FOCUS_COMMAND", "CLAUDE", "PROMETHEUS", "USAGE_WINDOWS")
+            "NEW_SESSION_LAUNCHER", "FOCUS_COMMAND", "CLAUDE", "PROMETHEUS", "USAGE_WINDOWS", "PROTECT_STATUS")
 # Read by other parts of the repository (install.sh, the firmware's build), not by the hub; no warning for these.
 ELSEWHERE = ("PLATFORMIO",)
 MAX_HOSTS = 6   # the firmware's AC_MAX_HOSTS: blocks on the display
@@ -51,6 +51,7 @@ class Settings:
     claude: str = ""                     # the CLI that writes to-do lines; empty: none
     todo_dir: str = "~/.cache/agent-control/todo"
     control_dir: str = CONTROL_DIR
+    protect_status: bool = False         # /healthz and /metrics need the device key too
     port: int = 8767                     # run.sh's: where uvicorn listens
     bind: str = "0.0.0.0"
 
@@ -105,6 +106,7 @@ class Settings:
             focus_command=get("FOCUS_COMMAND"),
             focus_commands={label: environ[name].strip() for name, label in focus_variables.items() if name in environ},
             claude=environ[PREFIX + "CLAUDE"] if PREFIX + "CLAUDE" in environ else (find_claude() or ""),
+            protect_status=switch(get("PROTECT_STATUS", "0"), "PROTECT_STATUS"),
             port=number(get("PORT", "8767"), "PORT", int),
             bind=get("BIND", "0.0.0.0"),
         )
@@ -146,6 +148,12 @@ def number(text, name, kind):
         return kind(text)
     except ValueError:
         raise SettingsError(f"AGENT_CONTROL_{name} must be a number, not {text!r}") from None
+
+
+def switch(text, name):
+    if text not in ("0", "1"):
+        raise SettingsError(f"AGENT_CONTROL_{name} must be 1 (on) or 0 (off), not {text!r}")
+    return text == "1"
 
 
 def usage_labels_from(text):

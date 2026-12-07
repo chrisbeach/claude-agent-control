@@ -21,7 +21,8 @@ log = logging.getLogger("agent_control")
 
 PREFIX = "AGENT_CONTROL_"
 SETTINGS = ("HOSTS", "DEVICE_KEY", "DEVICE_KEY_FILE", "PORT", "BIND", "INTERVAL", "NEW_SESSION_HOST",
-            "NEW_SESSION_LAUNCHER", "FOCUS_COMMAND", "CLAUDE", "PROMETHEUS", "USAGE_WINDOWS", "PROTECT_STATUS")
+            "NEW_SESSION_LAUNCHER", "FOCUS_COMMAND", "CLAUDE", "PROMETHEUS", "USAGE_WINDOWS", "PROTECT_STATUS",
+            "TIMEZONE")
 # Read by other parts of the repository (install.sh, the firmware's build), not by the hub; no warning for these.
 ELSEWHERE = ("PLATFORMIO",)
 MAX_HOSTS = 6   # the firmware's AC_MAX_HOSTS: blocks on the display
@@ -31,6 +32,11 @@ DEVICE_KEY_FILE = "~/.config/agent-control/device_key"
 LABEL = re.compile(r'\A[^\s"\\=,]+\Z')
 TARGET = re.compile(r"\A[A-Za-z0-9_.@:%\[\]/][A-Za-z0-9_.@:%\[\]/-]*\Z")
 LAUNCHER_ID = re.compile(r"\A[A-Za-z0-9._-]+\Z")   # the launcher's name goes into a shell command
+# The hub machine's time zone goes to the display as a POSIX TZ string, for its clock: at most 63 characters, of
+# those such a string is written in.
+POSIX_TZ = re.compile(r"\A[A-Za-z0-9<>+\-,./:]{1,63}\Z")
+ZONEINFO = "/usr/share/zoneinfo"
+LOCALTIME = "/etc/localtime"
 
 
 class SettingsError(ValueError):
@@ -52,6 +58,7 @@ class Settings:
     todo_dir: str = "~/.cache/agent-control/todo"
     control_dir: str = CONTROL_DIR
     protect_status: bool = False         # /healthz and /metrics need the device key too
+    timezone: str = ""                   # POSIX TZ string for the display's clock; empty: not known, not sent
     port: int = 8767                     # run.sh's: where uvicorn listens
     bind: str = "0.0.0.0"
 
@@ -74,6 +81,9 @@ class Settings:
         if self.new_session_host and not LAUNCHER_ID.match(self.new_session_launcher):
             raise SettingsError("AGENT_CONTROL_NEW_SESSION_LAUNCHER must be a desktop launcher's id (letters, digits, . _ -) "
                                 f"when AGENT_CONTROL_NEW_SESSION_HOST is set, not {self.new_session_launcher!r}")
+        if self.timezone and not POSIX_TZ.match(self.timezone):
+            raise SettingsError("AGENT_CONTROL_TIMEZONE must be a POSIX TZ string such as GMT0BST,M3.5.0/1,M10.5.0 "
+                                f"(at most 63 of A-Z a-z 0-9 < > + - , . / :), not {self.timezone!r}")
         if not 0 < self.port < 65536:
             raise SettingsError(f"AGENT_CONTROL_PORT must be a port number, not {self.port}")
         if not self.bind:
@@ -106,6 +116,7 @@ class Settings:
             focus_command=get("FOCUS_COMMAND"),
             focus_commands={label: environ[name].strip() for name, label in focus_variables.items() if name in environ},
             claude=environ[PREFIX + "CLAUDE"] if PREFIX + "CLAUDE" in environ else (find_claude() or ""),
+            timezone=get("TIMEZONE") or system_tz(environ.get("TZ")),
             protect_status=switch(get("PROTECT_STATUS", "0"), "PROTECT_STATUS"),
             port=number(get("PORT", "8767"), "PORT", int),
             bind=get("BIND", "0.0.0.0"),
@@ -148,6 +159,21 @@ def number(text, name, kind):
         return kind(text)
     except ValueError:
         raise SettingsError(f"AGENT_CONTROL_{name} must be a number, not {text!r}") from None
+
+
+def system_tz(tz=None, zoneinfo=ZONEINFO, localtime=LOCALTIME):
+    """This machine's time zone as a POSIX TZ string ("GMT0BST,M3.5.0/1,M10.5.0"): the footer line that a version 2
+    or later TZif file ends with, of the zone $TZ (`tz`) names, else of /etc/localtime. "" when it cannot be told."""
+    name = (tz or "").lstrip(":")
+    path = pathlib.Path(name if name.startswith("/") else f"{zoneinfo}/{name}") if name else pathlib.Path(localtime)
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    if not data.startswith(b"TZif") or data[4:5] in (b"", b"\0") or not data.endswith(b"\n"):
+        return ""
+    footer = data[:-1].rpartition(b"\n")[2].decode("ascii", "replace")
+    return footer if POSIX_TZ.match(footer) else ""
 
 
 def switch(text, name):

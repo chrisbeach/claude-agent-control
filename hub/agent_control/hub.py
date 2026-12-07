@@ -184,7 +184,8 @@ class Hub:
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.changed.wait(), min(wait, MAX_WAIT_SECONDS))
         self.last_display_poll = time.time()
-        return {"rev": self.rev, "now": int(time.time()), **self.body}
+        tz = {"tz": self.settings.timezone} if self.settings.timezone else {}  # for the display's clock
+        return {"rev": self.rev, "now": int(time.time()), **tz, **self.body}
 
     async def focus(self, key):
         """Raises the window of the session shown under `key`, on the host it runs on. Always an answer the

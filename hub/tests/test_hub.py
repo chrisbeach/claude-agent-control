@@ -403,3 +403,10 @@ def test_the_status_pages_are_open_unless_protected():
         return [(await client.get(path, headers=headers)).status_code for path in ("/healthz", "/metrics") for headers in ({}, AUTH)]
     assert run(scenario) == [200, 200, 200, 200]  # an existing Prometheus scrape keeps working
     assert run(scenario, protect_status=True) == [401, 200, 401, 200]
+
+
+def test_the_fleet_carries_the_hubs_time_zone_when_known():
+    async def scenario(hub, client):
+        return (await client.get("/api/fleet", headers=AUTH)).json()
+    assert run(scenario, timezone="GMT0BST,M3.5.0/1,M10.5.0")["tz"] == "GMT0BST,M3.5.0/1,M10.5.0"
+    assert "tz" not in run(scenario, timezone="")

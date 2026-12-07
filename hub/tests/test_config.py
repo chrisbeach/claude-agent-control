@@ -134,3 +134,34 @@ def test_protecting_the_status_pages_is_1_or_0():
     assert settings().protect_status is False and settings(PROTECT_STATUS="1").protect_status is True
     with pytest.raises(SettingsError, match="AGENT_CONTROL_PROTECT_STATUS"):
         settings(PROTECT_STATUS="yes")
+
+
+LONDON = "GMT0BST,M3.5.0/1,M10.5.0"
+
+
+def tzif(footer, version=b"2"):
+    """A TZif file as far as its footer goes: header, some binary data, then the POSIX TZ line."""
+    return b"TZif" + version + b"\0" * 15 + b"\x01\x02\n\xff\x00" + b"\n" + footer + b"\n"
+
+
+def test_the_hubs_time_zone_is_read_from_the_tzif_footer(tmp_path):
+    zoneinfo = tmp_path / "zoneinfo"
+    (zoneinfo / "Europe").mkdir(parents=True)
+    (zoneinfo / "Europe" / "London").write_bytes(tzif(LONDON.encode()))
+    localtime = tmp_path / "localtime"
+    localtime.write_bytes(tzif(b"<+0530>-5:30"))
+    tz = lambda name=None: config.system_tz(name, zoneinfo=str(zoneinfo), localtime=str(localtime))  # noqa: E731
+    assert tz() == "<+0530>-5:30"                       # /etc/localtime when $TZ is not set
+    assert tz("Europe/London") == tz(":Europe/London") == LONDON
+    assert tz(str(zoneinfo / "Europe" / "London")) == LONDON
+    assert tz("Nowhere/Atlantis") == ""
+    for broken in (tzif(LONDON.encode(), version=b"\0"), tzif(b""), tzif(b"GMT0 BST; rm -rf"), b"not a zone file\n", b""):
+        localtime.write_bytes(broken)
+        assert tz() == ""
+
+
+def test_the_time_zone_can_be_given_and_is_checked():
+    assert settings(TIMEZONE="EST5EDT,M3.2.0,M11.1.0").timezone == "EST5EDT,M3.2.0,M11.1.0"
+    for bad in ("Europe/London; reboot", "A" * 64, 'GMT0"'):
+        with pytest.raises(SettingsError, match="AGENT_CONTROL_TIMEZONE"):
+            settings(TIMEZONE=bad)

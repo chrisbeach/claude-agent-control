@@ -101,7 +101,7 @@ explains each one):
 | `AGENT_CONTROL_USAGE_WINDOWS` | `seven_day=WEEK,seven_day_fable=FABLE,five_hour=5H` | Which allowance windows get a gauge, in order, and their labels, each `window=LABEL` (at most 3 windows; a label is cut to 5 characters). Empty: no gauges. |
 | `AGENT_CONTROL_INTERVAL` | `3` | Seconds between probe reports (above 0). |
 | `AGENT_CONTROL_PROTECT_STATUS` | `0` | `1`: `/healthz` and `/metrics` need the device key as a bearer token too. |
-| `AGENT_CONTROL_TIMEZONE` | this machine's | The POSIX TZ string `/api/fleet` gives as `tz` (1 to 63 of `A-Z a-z 0-9 < > + - , . / :`). By default it is read from the zone `$TZ` names, else `/etc/localtime`. |
+| `AGENT_CONTROL_TIMEZONE` | this machine's | The POSIX TZ string `/api/fleet` gives as `tz` (1 to 63 of `A-Z a-z 0-9 < > + - , . / :`). By default it is read from the zone `$TZ` names, else `/etc/localtime`. The display shows its clock in it while its own `timezone` setting is `auto`, the default. |
 
 The hub checks every setting as it starts. A value it cannot use (a label given twice, a "+"
 host without a launcher, a port that is not one, a usage window that is not

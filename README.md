@@ -130,7 +130,16 @@ Things to know about it:
 
 - **It is safe to run again**, for instance after a `git pull`: an existing device
   key, `hub/.env` and `firmware/secrets.ini` are kept, never overwritten. To be asked
-  the firmware questions again, delete `firmware/secrets.ini`.
+  the firmware questions again, delete `firmware/secrets.ini` (a setting already
+  changed on the board itself stays as the board has it: see
+  [Changing its settings](#changing-its-settings-and-setup-mode)).
+- **The hub's address** it gives the board is `http://<this machine>.local:8767` when
+  this machine answers to that name over mDNS (a Mac always does; Linux while
+  `avahi-daemon` runs), which still works after the router hands it a new IP address.
+  Otherwise it is this machine's LAN IP, which should then stay the same (a DHCP
+  reservation on your router is safest).
+- **The time zone** is `auto` unless you give one: the board's clock then follows the
+  hub's machine.
 - **It does not use sudo**, with one exception it asks about first: on Linux, if you
   may not write to the board's serial port, PlatformIO's udev rules. Where something
   else needs root (a missing package, a firewall port), it prints the command for
@@ -259,12 +268,17 @@ Fill in `secrets.ini`:
 
 - `wifi_ssid`, `wifi_password`: your 2.4 GHz network, typed as they are, with no
   quotes around them and nothing escaped.
-- `hub_url`: `http://<the hub machine's LAN IP>:8767`. A fixed IP (a DHCP
-  reservation on your router) is safest.
+- `hub_url`: `http://<the hub machine's LAN IP>:8767`, with a fixed IP (a DHCP
+  reservation on your router), or `http://<its name>.local:8767` when that machine
+  answers mDNS (a Mac does; Linux with `avahi-daemon` running).
 - `device_key`: the contents of `~/.config/agent-control/device_key` on the hub machine.
 - `hostname`: the board's network name; `agent-display` is fine for one board.
-- `timezone`: a POSIX TZ string for the clock (examples in the file; default UTC).
+- `timezone`: `auto` (the default) follows the hub's machine; a POSIX TZ string
+  (examples in the file) sets one of its own.
 - `rotate_180 = 1` if your case or stand holds the board upside down.
+
+The Wi-Fi name and password, `hub_url` and `device_key` may be left empty: the board
+then asks for them on its own page, in [setup mode](#changing-its-settings-and-setup-mode).
 
 #### 4. Flash it over USB
 
@@ -297,17 +311,61 @@ OTA_HOST=192.168.1.50 ./pio run -t ota             # if .local names do not reso
 it is plain `pio`.)
 
 A new firmware that cannot reach the hub within 10 minutes rolls itself back to the
-previous one, so a bad `secrets.ini` cannot leave the board stranded once it has been
-flashed over USB with a working one.
+previous one, so a bad build cannot leave the board stranded once it has been flashed
+over USB with a working one.
+
+### Changing its settings, and setup mode
+
+`secrets.ini` holds only the settings a newly flashed board starts with. Each can be
+changed later without a rebuild, and what is changed that way is kept on the board and
+wins over what was compiled in:
+
+- **On its own page**, `http://agent-display.local/` in a browser: the Wi-Fi network
+  and password, the hub's address and device key, the time zone and the board's name.
+  A field left empty stays as it is. Once the board has a device key, the page shows
+  none of its settings and changes nothing without that key.
+- **From a terminal**, any setting in `secrets.ini`:
+
+  ```bash
+  cd ~/claude-agent-control/firmware
+  python3 tools/board_settings.py push --host agent-display.local --restart wifi_ssid=NewNetwork wifi_password=NewPassword
+  ```
+
+  The key it sends is `--key`, else `$DEVICE_KEY`, else the one in `secrets.ini`.
+
+A new time zone takes effect at once, and so does a new device key for the board's own
+pages; the rest at the board's next restart, which the page sets off by itself and
+`--restart` asks for. Because the board's own settings win, a reflash with a changed
+`secrets.ini` leaves a setting the board already holds as it is. To clear everything the board holds, erase it over USB as it is flashed:
+`./pio run -t erase_upload` in `firmware/`. It then starts from `secrets.ini` again.
+
+**Setup mode.** When the board has no Wi-Fi network to join, or has not joined it
+within a minute of starting, it opens a Wi-Fi network of its own, with no password,
+AGENT-CONTROL-\<4 hex digits>, and says so:
+
+![The screen in setup mode: SETUP, JOIN WI-FI AGENT-CONTROL-1A2B, THEN OPEN 192.168.4.1](docs/screenshots/setup.png)
+
+Join it from a phone or laptop. The settings page usually opens by itself, as a
+hotel's sign-in page does; if not, open `http://192.168.4.1/`. Save, and the board
+restarts and joins your network. It goes on trying that network all the while, and
+closes its own as soon as it is on it. It opens it only when it has not been on its
+Wi-Fi since it started: to reach it on a board that lost its network later, restart
+the board.
+
+So a board flashed with the Wi-Fi, `hub_url` and `device_key` left empty starts in
+setup mode and is given all four there. Once it is on Wi-Fi without a hub address or
+device key, its screen gives the address of its page to give it them.
 
 ### If something is wrong
 
 | The screen shows | Likely cause |
 |---|---|
 | Black screen, backlight on, after a USB flash | ROM download mode: unplug and replug the board. |
-| JOINING WI-FI, for ever | Wrong SSID or password, or a 5 GHz-only network. |
-| CONTACTING THE HUB, then NO LINK TO THE HUB | `hub_url` is wrong, the hub is not running, or a firewall blocks port 8767. A setting it cannot use stops the hub: its log says `agent-control cannot start: <reason>`. |
-| HUB ERROR: WRONG DEVICE KEY | `device_key` does not match the hub's key file. |
+| JOINING WI-FI, then SETUP: JOIN WI-FI AGENT-CONTROL-… | It could not join its Wi-Fi within a minute: a wrong name or password, or a 5 GHz-only network. Join the network it names and put them right on the page that opens: see [setup mode](#changing-its-settings-and-setup-mode). |
+| SETUP: OPEN HTTP://\<ADDRESS>/ TO GIVE IT THE HUB'S ADDRESS AND DEVICE KEY | It is on Wi-Fi, but has no hub address or no device key: open that page and give it them. |
+| CONTACTING THE HUB, then NO LINK TO THE HUB | The hub's address is wrong (a `.local` name only works while that machine answers mDNS), the hub is not running, or a firewall blocks port 8767. A setting it cannot use stops the hub: its log says `agent-control cannot start: <reason>`. |
+| HUB ERROR: WRONG DEVICE KEY | The board's device key does not match the hub's key file: give it the hub's on its page (which then restarts it) or with `board_settings.py push --restart`. |
+| Its page, `board_settings.py push` or `pio run -t ota` refuses the device key | The board holds another key than the one given: the one it was flashed with, or the last one saved on its page or pushed. `pio run -t ota` sends `$DEVICE_KEY` when it is set, else `secrets.ini`'s. If no key you have works, `./pio run -t erase_upload` over USB clears what the board holds. |
 | Nothing: it is dark, and a touch does not wake it | If the board still answers `curl -s http://agent-display.local/status`, it may have been switched off with `/screen?on=0` (`GET /screen` then says `off`, and `/status` says `"backlight": false`): `POST /screen?on=1`, or a restart, switches it back on. See [Optional extras](#optional-extras). |
 | A machine's block says OFF | The hub cannot run `ssh <name>` non-interactively, its `python3` is older than 3.8, or `claude` is not found there: see `curl localhost:8767/healthz` on the hub. |
 | Tapping a row says WINDOW SWITCHING IS NOT SET UP ON THE HUB | Expected until you set `AGENT_CONTROL_FOCUS_COMMAND`: for a GNOME desktop, see [desktop/README.md](desktop/README.md) (its own table covers the messages after that); otherwise see [Optional extras](#optional-extras). |
@@ -358,15 +416,23 @@ them); details in [hub/README.md](hub/README.md).
 
 ## Security
 
-The hub's API and the board's update, screenshot, tap, screen and LED pages are
-protected by the device key, sent as a bearer token over **plain HTTP**: keep both on
-a network you trust. Anyone with the key can see your session titles, raise windows
-and open sessions on your desktop, and flash the board. The hub's `/healthz` and
-`/metrics` (machine names, session counts, probe errors) are open unless
-`AGENT_CONTROL_PROTECT_STATUS=1`. Besides SSH to the machines you list, the hub only
+The hub's API and the board's settings, update, screenshot, tap, screen and LED pages
+are protected by the device key, sent as a bearer token over **plain HTTP**: keep both
+on a network you trust. Anyone with the key can see your session titles, raise windows
+and open sessions on your desktop, and change the board's settings or flash it. The
+hub's `/healthz` and `/metrics` (machine names, session counts, probe errors) are open
+unless `AGENT_CONTROL_PROTECT_STATUS=1`. Besides SSH to the machines you list, the hub only
 runs `claude agents --json`, reads the sessions' transcripts, runs `claude -p` for the
 to-do lines, your configured focus command and the launcher; session ids and process
 ids are validated before they reach a shell.
+
+The board's settings page (`/`) answers anyone who can reach it. Once the board has a
+device key, the page shows none of its settings and changes nothing without the key.
+Until then it shows the Wi-Fi name and hub address and takes the first save from
+anyone, which in setup mode means anyone within Wi-Fi range. The setup network has no
+password, so what is typed into the page over it, the Wi-Fi password and the device key
+among it, crosses the air unencrypted. Set a board up that way where that does not
+matter, or flash it with its settings in `secrets.ini`.
 
 ## Licence
 

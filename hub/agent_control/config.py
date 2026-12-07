@@ -73,7 +73,7 @@ class Settings:
         if len(set(labels)) != len(labels):
             raise SettingsError(f"AGENT_CONTROL_HOSTS names a machine twice: {', '.join(labels)}")
         if set(self.focus_commands) - set(labels):
-            raise SettingsError(f"a focus command for a host not in AGENT_CONTROL_HOSTS: {', '.join(set(self.focus_commands) - set(labels))}")
+            raise SettingsError(f"a focus command for a host not in AGENT_CONTROL_HOSTS: {', '.join(sorted(set(self.focus_commands) - set(labels)))}")
         if not (math.isfinite(self.interval) and self.interval > 0):
             raise SettingsError(f"AGENT_CONTROL_INTERVAL must be a number of seconds above 0, not {self.interval}")
         if self.prometheus and not re.match(r"\Ahttps?://\S+\Z", self.prometheus):
@@ -98,12 +98,15 @@ class Settings:
         which a plain host name is compared with to decide whether it is probed here; looked up when not given."""
         environ = os.environ if environ is None else environ
         local_name = local_name or socket.gethostname().split(".")[0]
-        get = lambda name, default="": (environ.get(PREFIX + name) or "").strip() or default  # noqa: E731  as run.sh's ${...:-default}
+
+        def get(name, default=""):  # set but empty is the default, as run.sh's ${...:-default} takes it
+            return (environ.get(PREFIX + name) or "").strip() or default
+
         hosts = tuple(parse_host(entry, local_name) for entry in get("HOSTS", local_name).split(",") if entry.strip())
         windows = environ.get(PREFIX + "USAGE_WINDOWS")
         focus_variables = {focus_variable(label): label for label, _ in hosts}
         if len(focus_variables) < len({label for label, _ in hosts}):  # the same label twice is complained of below
-            raise SettingsError(f"two hosts' labels give the same {PREFIX}FOCUS_COMMAND_<LABEL> name: {', '.join(l for l, _ in hosts)}")
+            raise SettingsError(f"two hosts' labels give the same {PREFIX}FOCUS_COMMAND_<LABEL> name: {', '.join(label for label, _ in hosts)}")
         warn_unknown(environ, focus_variables)
         return cls(
             device_key=read_device_key(environ),

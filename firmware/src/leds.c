@@ -24,13 +24,13 @@
 #include <string.h>
 
 #include "ac_settings.h"
+#include "device_http.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "led_strip.h"
 #include "lvgl.h" /* lv_tick_get: the pulse's clock */
-#include "ota.h"
 #include "ui.h"
 
 #define LEDS 3
@@ -123,10 +123,7 @@ static bool parse_colour(const char *s, uint8_t out[3]) {
 }
 
 static esp_err_t leds_handler(httpd_req_t *req) {
-    if (!ota_authorised(req)) {
-        httpd_resp_set_status(req, "401 Unauthorized");
-        return httpd_resp_sendstr(req, "bad or missing bearer token\n");
-    }
+    if (!device_http_authorised(req)) return device_http_refuse(req);
     char query[96], value[80], flags[8];
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
         httpd_query_key_value(query, "c", value, sizeof(value)) != ESP_OK) {

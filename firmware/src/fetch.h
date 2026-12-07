@@ -10,10 +10,8 @@ typedef struct {
     size_t length;
 } fetch_result_t;
 
-/* GET `url` with a bearer token on a fresh connection. Bodies over `max_body` bytes fail. */
-esp_err_t fetch_get(const char *url, const char *bearer, size_t max_body, fetch_result_t *out);
-
-/* The same with POST and no request body: an action named entirely by its URL. */
+/* POST `url` with a bearer token and no request body, on a fresh connection: an action named entirely
+ * by its URL. Answers over `max_body` bytes fail. */
 esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, fetch_result_t *out);
 
 /* A session keeps one connection (and its TLS handshake) open across requests to

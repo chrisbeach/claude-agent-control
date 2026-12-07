@@ -3,11 +3,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "device_http.h" /* DEVICE_KEY_MAX */
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 
 static const char *TAG = "fetch";
+
+#define AUTH_LEN (sizeof("Bearer ") + DEVICE_KEY_MAX) /* "Bearer ", the longest key, its NUL */
+
+/* "Bearer <key>" into `out` (AUTH_LEN bytes); false for a key too long to send whole. */
+static bool bearer_header(const char *bearer, char *out) {
+    return (size_t)snprintf(out, AUTH_LEN, "Bearer %s", bearer) < AUTH_LEN;
+}
 
 typedef struct {
     char *buf;
@@ -28,15 +36,16 @@ static esp_err_t on_event(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
-static esp_err_t request(esp_http_client_method_t method, const char *url, const char *bearer, size_t max_body,
-                         fetch_result_t *out) {
+esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, fetch_result_t *out) {
     memset(out, 0, sizeof(*out));
+    char auth[AUTH_LEN];
+    if (!bearer_header(bearer, auth)) return ESP_ERR_INVALID_ARG;
     sink_t sink = {.buf = malloc(max_body + 1), .cap = max_body + 1}; /* +1: room for the NUL after a full body */
     if (!sink.buf) return ESP_ERR_NO_MEM;
 
     esp_http_client_config_t cfg = {
         .url = url,
-        .timeout_ms = 20000, /* a few hundred KB over TLS from a public host */
+        .timeout_ms = 20000, /* the hub gives the command a tap sets off 10 s on the far PC, then answers anyway */
         .event_handler = on_event,
         .user_data = &sink,
         .buffer_size = 4096,
@@ -47,11 +56,9 @@ static esp_err_t request(esp_http_client_method_t method, const char *url, const
         free(sink.buf);
         return ESP_FAIL;
     }
-    char auth[128];
-    snprintf(auth, sizeof(auth), "Bearer %s", bearer);
     esp_http_client_set_header(client, "Authorization", auth);
     esp_http_client_set_header(client, "Accept", "application/json");
-    esp_http_client_set_method(client, method);
+    esp_http_client_set_method(client, HTTP_METHOD_POST);
 
     esp_err_t err = esp_http_client_perform(client);
     if (err == ESP_OK) {
@@ -72,14 +79,6 @@ static esp_err_t request(esp_http_client_method_t method, const char *url, const
     out->body = sink.buf;
     out->length = sink.len;
     return ESP_OK;
-}
-
-esp_err_t fetch_get(const char *url, const char *bearer, size_t max_body, fetch_result_t *out) {
-    return request(HTTP_METHOD_GET, url, bearer, max_body, out);
-}
-
-esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, fetch_result_t *out) {
-    return request(HTTP_METHOD_POST, url, bearer, max_body, out);
 }
 
 /* --- persistent session ------------------------------------------------- */
@@ -105,6 +104,11 @@ esp_err_t fetch_session_get(fetch_session_t *session, const char *url, size_t ma
 
     esp_http_client_handle_t client = session->client;
     if (!client) {
+        char auth[AUTH_LEN];
+        if (!bearer_header(session->bearer, auth)) {
+            free(sink.buf);
+            return ESP_ERR_INVALID_ARG;
+        }
         esp_http_client_config_t cfg = {
             .url = url,
             .timeout_ms = timeout_ms,
@@ -119,8 +123,6 @@ esp_err_t fetch_session_get(fetch_session_t *session, const char *url, size_t ma
             free(sink.buf);
             return ESP_FAIL;
         }
-        char auth[128];
-        snprintf(auth, sizeof(auth), "Bearer %s", session->bearer);
         esp_http_client_set_header(client, "Authorization", auth);
         esp_http_client_set_header(client, "Accept", "application/json, application/octet-stream");
         session->client = client;

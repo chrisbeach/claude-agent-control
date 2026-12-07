@@ -1,0 +1,110 @@
+import logging
+
+import pytest
+
+from agent_control import config, fleet
+from agent_control.config import Settings, SettingsError
+
+KEY = "test-key"
+LOCAL_NAME = "devbox"
+
+
+def settings(**variables):
+    """Settings from just these AGENT_CONTROL_* variables (a key, no claude CLI, unless given), on a hub machine named devbox."""
+    environ = {"AGENT_CONTROL_DEVICE_KEY": KEY, "AGENT_CONTROL_CLAUDE": "", **{f"AGENT_CONTROL_{k}": v for k, v in variables.items()}}
+    return Settings.from_env(environ, local_name=LOCAL_NAME)
+
+
+def test_the_defaults():
+    s = settings()
+    assert s.hosts == (("devbox", fleet.LOCAL),)  # just this machine
+    assert (s.interval, s.prometheus, s.focus_command, s.claude, s.port, s.bind) == (3.0, "", "", "", 8767, "0.0.0.0")
+    assert s.usage_labels == fleet.USAGE_LABELS and s.new_session_host is None
+
+
+def test_a_plain_name_is_label_and_ssh_destination_and_this_machines_own_is_probed_here():
+    assert settings(HOSTS="devbox, laptop,buildbox").hosts == (("devbox", "local"), ("laptop", "laptop"), ("buildbox", "buildbox"))
+    assert settings(HOSTS="DEVBOX").hosts == (("DEVBOX", "DEVBOX"),)  # compared as it is written, as it always was
+
+
+def test_a_label_can_name_where_its_sessions_run():
+    hosts = settings(HOSTS="DEVBOX=local,LAPTOP=alice@laptop.lan,NAS=10.0.0.7,BUILDBOX=devbox").hosts
+    # "devbox" as a target is an ssh destination like any other: only the literal "local" means this machine
+    assert hosts == (("DEVBOX", "local"), ("LAPTOP", "alice@laptop.lan"), ("NAS", "10.0.0.7"), ("BUILDBOX", "devbox"))
+
+
+@pytest.mark.parametrize("hosts, complaint", [
+    (",".join(f"h{i}" for i in range(7)), "1 to 6"),
+    (" , ", "1 to 6"),
+    ("laptop,LAPTOP=x,laptop", "twice"),
+    ("LAPTOP=-oProxyCommand=touch", "ssh destination"),
+    ("LAPTOP=a b", "ssh destination"),
+    ("LAPTOP=", "ssh destination"),
+    ('LAP"TOP=laptop', "label"),
+    ("=laptop", "label"),
+])
+def test_hosts_the_hub_cannot_use_stop_it(hosts, complaint):
+    with pytest.raises(SettingsError, match=complaint):
+        settings(HOSTS=hosts)
+
+
+def test_an_empty_setting_is_its_default_as_run_sh_takes_it():
+    s = settings(HOSTS="", INTERVAL="", PORT="", BIND=" ", PROMETHEUS="")
+    assert (s.hosts, s.interval, s.port, s.bind) == ((("devbox", "local"),), 3.0, 8767, "0.0.0.0")
+
+
+@pytest.mark.parametrize("name, value", [("INTERVAL", "0"), ("INTERVAL", "-1"), ("INTERVAL", "nan"), ("INTERVAL", "fast"),
+                                         ("PORT", "70000"), ("PORT", "http"), ("PROMETHEUS", "prometheus:9090")])
+def test_bad_numbers_and_urls_stop_the_hub_naming_the_setting(name, value):
+    with pytest.raises(SettingsError, match=f"AGENT_CONTROL_{name}"):
+        settings(**{name: value})
+
+
+def test_usage_windows_can_be_chosen_and_relabelled_and_switched_off():
+    assert settings(USAGE_WINDOWS="seven_day=WK, seven_day_opus = OPUS12 ").usage_labels == {"seven_day": "WK", "seven_day_opus": "OPUS1"}
+    assert settings(USAGE_WINDOWS="").usage_labels == {}
+    for bad in ("seven_day=WK,junk", "=X", "seven_day="):
+        with pytest.raises(SettingsError, match="USAGE_WINDOWS"):
+            settings(USAGE_WINDOWS=bad)
+
+
+def test_the_device_key_comes_from_the_variable_or_the_file(tmp_path):
+    key_file = tmp_path / "device_key"
+    key_file.write_text("from-the-file\n")
+    environ = {"AGENT_CONTROL_DEVICE_KEY_FILE": str(key_file), "AGENT_CONTROL_CLAUDE": ""}
+    assert Settings.from_env(environ, local_name=LOCAL_NAME).device_key == "from-the-file"
+    assert Settings.from_env({**environ, "AGENT_CONTROL_DEVICE_KEY": " given "}, local_name=LOCAL_NAME).device_key == "given"
+    key_file.write_text("\n")
+    with pytest.raises(SettingsError, match="is empty"):
+        Settings.from_env(environ, local_name=LOCAL_NAME)
+    with pytest.raises(SettingsError, match="no device key"):
+        Settings.from_env({**environ, "AGENT_CONTROL_DEVICE_KEY_FILE": str(tmp_path / "missing")}, local_name=LOCAL_NAME)
+
+
+def test_the_new_session_host_is_a_label_or_a_host_of_its_own():
+    assert settings(HOSTS="DEVBOX=local,LAPTOP=laptop", NEW_SESSION_HOST="DEVBOX", NEW_SESSION_LAUNCHER="x").new_session_host == ("DEVBOX", "local")
+    assert settings(NEW_SESSION_HOST="devbox", NEW_SESSION_LAUNCHER="x").new_session_host == ("devbox", "local")
+    assert settings(NEW_SESSION_HOST="laptop", NEW_SESSION_LAUNCHER="x").new_session_host == ("laptop", "laptop")
+    assert settings(NEW_SESSION_HOST="DESK=alice@desk", NEW_SESSION_LAUNCHER="x").new_session_host == ("DESK", "alice@desk")
+    for launcher in ("", "x; touch /tmp/owned"):
+        with pytest.raises(SettingsError, match="AGENT_CONTROL_NEW_SESSION_LAUNCHER"):
+            settings(NEW_SESSION_HOST="devbox", NEW_SESSION_LAUNCHER=launcher)
+
+
+def test_a_mistyped_setting_is_named_with_the_one_it_resembles(caplog):
+    with caplog.at_level(logging.WARNING, logger="agent_control"):
+        settings(HOST="laptop", FOCUS_COMAND="x", PLATFORMIO="/opt/pio", SOMETHING_ELSE="1")
+    warnings = sorted(r.getMessage() for r in caplog.records)
+    assert warnings == [
+        "AGENT_CONTROL_FOCUS_COMAND is not a setting of the hub and is ignored (did you mean AGENT_CONTROL_FOCUS_COMMAND?)",
+        "AGENT_CONTROL_HOST is not a setting of the hub and is ignored (did you mean AGENT_CONTROL_HOSTS?)",
+        "AGENT_CONTROL_SOMETHING_ELSE is not a setting of the hub and is ignored",
+    ]
+
+
+def test_settings_made_directly_are_checked_too():
+    with pytest.raises(SettingsError, match="device key"):
+        Settings(device_key="", hosts=(("devbox", "local"),))
+    with pytest.raises(SettingsError, match="ssh destination"):
+        Settings(device_key=KEY, hosts=(("devbox", "-x"),))
+    assert config.MAX_HOSTS == 6

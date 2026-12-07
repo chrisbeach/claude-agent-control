@@ -28,6 +28,10 @@ CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32
 CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=32
 CONFIG_LWIP_SNTP_UPDATE_DELAY=3600000
+# A hub_url of http://<name>.local:<port>: lwIP's resolver (and so esp_http_client) asks for a .local name
+# by mDNS, one multicast query from its own port, which a responder answers straight back (RFC 6762 6.7).
+# ESP-IDF's default, made explicit because the hub's address relies on it.
+CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=y
 
 # LVGL 9 via Kconfig (no lv_conf.h). The simulator mirrors these in sim/lv_conf.h.
 CONFIG_LV_CONF_SKIP=y

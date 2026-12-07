@@ -189,6 +189,26 @@ print(s.getsockname()[0])" 2>/dev/null || true)"
     printf '%s' "$ip"
 }
 
+# The name this machine answers to over mDNS (<name>.local), when it does: a Mac always; Linux
+# while avahi-daemon runs. Empty when it does not.
+mdns_name() {
+    if [ "$OS" = Darwin ]; then
+        scutil --get LocalHostName 2>/dev/null || hostname -s   # what Bonjour answers to, which hostname may not be
+    elif command -v systemctl >/dev/null 2>&1 && systemctl is-active -q avahi-daemon 2>/dev/null; then
+        hostname -s
+    fi
+}
+
+# The address the board should be given for a hub on this machine: its .local name when it has
+# one, which the board resolves by mDNS and which outlives a new IP address from the router;
+# else its address on the LAN.
+hub_address() {
+    local host
+    host="$(mdns_name)"
+    if [ -n "$host" ]; then host="$host.local"; else host="$(lan_ip)"; fi
+    printf 'http://%s:%s' "$host" "$(hub_port)"
+}
+
 # ---------------------------------------------------------------- the hub
 
 # A setting from hub/.env as run.sh will read it; empty when it is not set.
@@ -471,18 +491,6 @@ fw_setting() {
     "$PY" "$FW/tools/board_settings.py" get "$1"
 }
 
-# The time zone of this machine as a POSIX TZ string, which is how its zone file ends.
-posix_timezone() {
-    "$PY" -c "
-try:
-    data = open('/etc/localtime', 'rb').read()
-    tz = data.rstrip(b'\n').rsplit(b'\n', 1)[-1].decode('ascii')
-    assert data[:4] == b'TZif' and 0 < len(tz) < 60 and all(32 < ord(c) < 127 for c in tz)
-    print(tz)
-except Exception:
-    print('UTC0')"
-}
-
 # check_setting WHAT NAME VALUE: stops when VALUE is not one the firmware can be built
 # with as its setting NAME (a Wi-Fi password of 5 characters, say). Any character goes.
 check_setting() {
@@ -570,9 +578,13 @@ write_secrets() {
 
     key="$(local_device_key)"
     if [ -n "$key" ]; then
-        hub_url="http://$(lan_ip):$(hub_port)"
-        ok "The board must reach the hub on this machine by an address that stays the same"
-        ok "(a DHCP reservation on your router is safest)."
+        hub_url="$(hub_address)"
+        if [ -n "$(mdns_name)" ]; then
+            ok "The board finds the hub on this machine by its mDNS name, whatever IP address it has."
+        else
+            ok "The board must reach the hub on this machine by an address that stays the same"
+            ok "(a DHCP reservation on your router is safest)."
+        fi
     else
         ok "No hub is set up on this machine, so say where yours is. On the hub's machine,"
         ok "the key is in $KEY_FILE_DEFAULT"
@@ -597,7 +609,7 @@ write_secrets() {
     esac
 
     ask AC_HOSTNAME "The board's name on your network" agent-display
-    ask AC_TIMEZONE "Time zone for its clock, as a POSIX TZ string (this machine's is the default)" "$(posix_timezone)"
+    ask AC_TIMEZONE "Time zone for its clock: auto takes the hub's, or a POSIX TZ string" auto
     check_setting "board's name" hostname "$AC_HOSTNAME"
     check_setting "time zone" timezone "$AC_TIMEZONE"
     if [ -z "${AC_ROTATE_180:-}" ]; then
@@ -729,7 +741,7 @@ if [ "$part" = all ] && [ "$do_hub" = 1 ]; then
     if ! confirm "Is the Waveshare board plugged into this machine (or will be), to build and flash its firmware from here?" y; then
         do_firmware=0
         ok "Then, on the computer you will plug it into: clone this repository and run ./install.sh firmware"
-        ok "It will ask for the hub's address, http://$(lan_ip):$(hub_port), and for the device key, which is"
+        ok "It will ask for the hub's address, $(hub_address), and for the device key, which is"
         ok "what this machine has in $KEY_FILE_DEFAULT"
     fi
 fi

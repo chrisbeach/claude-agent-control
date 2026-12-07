@@ -36,7 +36,7 @@ static esp_err_t on_event(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
-esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, fetch_result_t *out) {
+esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, int timeout_ms, fetch_result_t *out) {
     memset(out, 0, sizeof(*out));
     char auth[AUTH_LEN];
     if (!bearer_header(bearer, auth)) return ESP_ERR_INVALID_ARG;
@@ -45,7 +45,7 @@ esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, fetch
 
     esp_http_client_config_t cfg = {
         .url = url,
-        .timeout_ms = 20000, /* the hub gives the command a tap sets off 10 s on the far PC, then answers anyway */
+        .timeout_ms = timeout_ms,
         .event_handler = on_event,
         .user_data = &sink,
         .buffer_size = 4096,

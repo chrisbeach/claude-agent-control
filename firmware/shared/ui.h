@@ -46,6 +46,10 @@ bool ui_status_pulses(ac_status_t status);
  * this one clock, so they rise and fall together however late each began. Pure: safe from any task. */
 uint8_t ui_pulse_opa(uint32_t ms);
 
+/* How long the firmware waits for the hub's answer to a tap (its own HTTP timeout): the hub gives the command
+ * a tap sets off 10 s on the far PC, then answers anyway. The row shows the request as under way a little longer. */
+#define UI_REQUEST_TIMEOUT_MS 20000
+
 /* A tap on a session highlights its row and asks for its window to be raised:
  * `handler` gets the session's key, in LVGL's context, so it must only queue the
  * request. The answer comes back through ui_set_focus_result and is printed in

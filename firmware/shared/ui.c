@@ -90,7 +90,7 @@
 #define GLINT_OPA 64      /* ... this bright at its middle, fading to nothing either side */
 #define GLINT_MS 1400     /* ... taking this long to cross */
 #define GLINT_PAUSE_MS 900 /* ... then gone this long before the next */
-#define REQUEST_MS 25000 /* a tap's request shows as under way this long at most: past the firmware's own HTTP timeout */
+#define REQUEST_MS (UI_REQUEST_TIMEOUT_MS + 5000) /* a tap's request shows as under way this long at most: past the firmware's own wait */
 #define DONE_MS 4000     /* how long the answer stays up when it worked ... */
 #define REFUSED_MS 10000 /* ... and when it did not: there is a reason to read */
 

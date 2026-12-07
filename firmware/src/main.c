@@ -215,7 +215,7 @@ static void request_task(void *arg) {
         bool ok = false;
         snprintf(message, sizeof(message), "NO ANSWER FROM THE HUB");
         fetch_result_t result;
-        if (fetch_post(url, AC_DEVICE_KEY, MAX_ANSWER_BODY, &result) == ESP_OK) {
+        if (fetch_post(url, AC_DEVICE_KEY, MAX_ANSWER_BODY, UI_REQUEST_TIMEOUT_MS, &result) == ESP_OK) {
             cJSON *json = result.status == 200 ? cJSON_ParseWithLength(result.body, result.length) : NULL;
             const cJSON *said = cJSON_GetObjectItemCaseSensitive(json, "message");
             if (cJSON_IsString(said)) {

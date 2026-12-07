@@ -11,8 +11,8 @@ typedef struct {
 } fetch_result_t;
 
 /* POST `url` with a bearer token and no request body, on a fresh connection: an action named entirely
- * by its URL. Answers over `max_body` bytes fail. */
-esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, fetch_result_t *out);
+ * by its URL. Answers over `max_body` bytes, or later than `timeout_ms`, fail. */
+esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, int timeout_ms, fetch_result_t *out);
 
 /* A session keeps one connection (and its TLS handshake) open across requests to
  * the same host, which is what makes long polling cheap: the chip sleeps on the

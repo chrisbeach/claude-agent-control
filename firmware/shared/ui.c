@@ -485,10 +485,11 @@ static void update_frame(void) {
             lv_obj_set_style_text_color(W.count_lbl[i], colour, 0);
         }
     }
-    /* the pips: the upper one green while a DONE row wants looking at (not dimmed), the lower one
-     * WORKING's blue while anything is working; otherwise the bar runs on without one */
-    set_pip(0, live && ac_done_to_check(&W.model) > 0, STATUS[AC_DONE].colour);
-    set_pip(1, live && W.model.working > 0, STATUS[AC_WORKING].colour);
+    /* the pips, in the header's and the LEDs' order (WORKING then DONE): the upper one WORKING's
+     * blue while anything is working, the lower one green while a DONE row wants looking at (not
+     * dimmed); otherwise the bar runs on without one */
+    set_pip(0, live && W.model.working > 0, STATUS[AC_WORKING].colour);
+    set_pip(1, live && ac_done_to_check(&W.model) > 0, STATUS[AC_DONE].colour);
 
     /* the elbows, bars and all: rose, or NEEDS INPUT's amber while a session waits on the person */
     lv_color_t frame = C(live && W.model.waiting > 0 ? STATUS[AC_WAITING].colour : C_ROSE);

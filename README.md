@@ -38,6 +38,7 @@ I earn from qualifying purchases.</sub>
 ## Features
 
 - Sessions listed by title, waiting ones first, with state, time in state and tokens
+- Tap on a session to bring it into focus on its host
 - A one-line "left for you to do" under each finished session (Claude Haiku)
 - Counts per state and per machine; optional plan-usage gauges and status LEDs
 - Backlight sleeps 30 minutes after everything is idle; a touch wakes it

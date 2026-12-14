@@ -7,7 +7,9 @@ master is the probe's own ssh and goes when it does; while a probe is down, a co
 import asyncio
 import contextlib
 import logging
+import os
 import pathlib
+import signal
 
 from . import fleet
 
@@ -52,12 +54,14 @@ class Remote:
         """Runs a shell command on a host (`target`: fleet.LOCAL or an ssh destination). Returns (exit status,
         stderr); (None, "") when it has not finished within COMMAND_TIMEOUT_SECONDS."""
         argv = ["sh", "-c", command] if target == fleet.LOCAL else self.ssh(target, command)
-        proc = await asyncio.create_subprocess_exec(*argv, stdin=stdin, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        proc = await asyncio.create_subprocess_exec(*argv, stdin=stdin, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                                                    start_new_session=True)  # its own group: a timeout kills all of it
         try:
             _, err = await asyncio.wait_for(proc.communicate(), COMMAND_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
             with contextlib.suppress(ProcessLookupError):
-                proc.kill()
+                os.killpg(proc.pid, signal.SIGKILL)  # children too: one left holding stderr would keep the pipe open
+            await proc.wait()  # reaped: no zombie, and the transport closes while the loop still runs
             return None, ""
         return proc.returncode, err.decode(errors="replace")
 

@@ -407,6 +407,23 @@ PY
         fi
     fi
 
+    step "The hub: what a waiting session asks"
+    ok "A session stopped at a permission prompt or a question can say on the display what it asks"
+    ok "(\"APPROVE GIT PUSH ORIGIN MAIN\"), once Claude Code on its machine has a hook that tells the hub:"
+    ok "one entry in ~/.claude/settings.json there, which hub/agent_control/claude_hook.py --show prints."
+    if confirm "Add it to Claude Code's settings on each machine shown?" y; then
+        local hook="$HUB/agent_control/claude_hook.py" said
+        if [ "$shown_here" = 1 ]; then
+            said="$("$PY" "$hook" 2>&1)" && ok "$THIS: $said" || warn "$THIS: $said"
+        fi
+        for host in $others; do  # piped to the python3 there, as the probe is
+            said="$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" python3 - < "$hook" 2>&1)" && ok "$host: $said" \
+                || warn "$host: the hook was not added (${said:-no answer}). Later: ssh $host python3 - < hub/agent_control/claude_hook.py"
+        done
+    else
+        ok "Skipped. Later, on each machine: python3 hub/agent_control/claude_hook.py (see hub/README.md)."
+    fi
+
     if [ "$shown_here" = 1 ] && command -v gnome-shell >/dev/null 2>&1 && [ -z "$(hub_setting AGENT_CONTROL_FOCUS_COMMAND)" ]; then
         step "The hub: this machine's GNOME desktop"
         ok "desktop/install.sh can make a tap on the display raise that session's window here, and"

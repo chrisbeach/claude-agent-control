@@ -12,6 +12,9 @@ or waiting on the person, its transcript also gives its last turn (`reply`,
 `replyId`), which the hub boils down to the line of what is left to do, and
 `interrupted` when the person stopped that turn (Esc) before it finished: the CLI
 lists such a session as idle, though it is waiting on them for what to do next.
+What a session stopped at a permission prompt or a question is asking comes from the
+Claude Code hook that claude_hook.py installs (see asked_calls): the transcript does
+not hold it until the person has answered.
 Every session also carries `cost`: what its transcript (and its subagents') records
 of the tokens it has spent, weighted by price (see TOKEN_WEIGHTS).
 
@@ -20,6 +23,7 @@ with its own interpreter and on other hosts by piping it to `python3 -` over SSH
 so nothing has to be installed there but Claude Code (a Mac's own python3 is 3.9).
 """
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -51,7 +55,13 @@ CONFIG_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claud
 _paths = {}          # sessionId -> its transcript's path, looked for again only once that file is gone
 _facts = {}          # sessionId -> ((path, mtime, size), (title, activeAt) or None): read again only once the transcript changes
 _costs = {}          # sessionId -> SessionCost: transcripts are read once, then only what has been added
-_turns = {}          # sessionId -> ((activeAt, status), (reply, replyId, interrupted)): a transcript is read again only once it changes
+_turns = {}          # sessionId -> ((activeAt, status, asked), (reply, replyId, interrupted)): a transcript is read again only once it or what is asked changes
+# Where the Claude Code hook leaves what each session last stopped to ask its person: a file per Claude Code
+# process, holding the hook's input as it was given (claude_hook.py has the hook, and writes to the same place).
+ASKED_DIR = os.path.expanduser("~/.cache/agent-control/asked")
+ASKED_FORGET_SECONDS = 60   # a file of no live session is removed once this old (a session a second old may not be listed yet)
+ASKED_SLACK_SECONDS = 1     # a file's time may be kept to the second, a message's to the millisecond
+_asked = {}          # path -> ((mtime, size), sessionId, tool name, tool input): a file is read again only once it changes
 # The text of the user message the CLI writes when the person stops a turn: "[Request interrupted by user]", or
 # "... for tool use]" when they turned down a tool call.
 INTERRUPTED_MARK = "[Request interrupted by user"
@@ -329,16 +339,32 @@ def _messages_back(entries):
         entry = by_uuid.get(entry.get(link))
 
 
-def last_turn(entries, waiting=False):
-    """(text, uuid of its newest message, interrupted) for the latest turn in a transcript's entries (file order):
-    the prompt that started it, everything the session said since, and the tool calls of its final message (what
-    a permission prompt or a question is about). `interrupted` is true when the person stopped the turn and has
-    said nothing since. None when there is no turn.
+def _epoch(stamp):
+    """A transcript entry's timestamp ("2026-01-31T09:30:00.123Z") in epoch seconds; 0 for one that cannot be read."""
+    try:
+        return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
 
-    `waiting` is for a session stopped at a permission prompt or a question. Its turn is given only once the
-    transcript ends on the tool call it is waiting to make: Claude Code (2.1.353) writes that message when the
-    person has answered, not before, and a reader without it can only guess what is asked. None until then."""
-    said, prompt, newest, interrupted, spoke, asks = [], None, None, False, False, False
+
+def _call(name, tool_input):
+    return f"[tool call {name}: {json.dumps(tool_input, ensure_ascii=False)[:TOOL_CHARS]}]"
+
+
+def last_turn(entries, waiting=False, asked=None):
+    """(text, id, interrupted) for the latest turn in a transcript's entries (file order): the prompt that started
+    it, everything the session said since, and the tool calls of its final message (what a permission prompt or a
+    question is about). The id is the uuid of its newest message. `interrupted` is true when the person stopped
+    the turn and has said nothing since. None when there is no turn.
+
+    `waiting` is for a session stopped at a permission prompt or a question, and `asked` is what the Claude Code
+    hook recorded of the call it last stopped to ask about, if anything: (when in epoch nanoseconds, tool name,
+    tool input). Claude Code (2.1.353) writes the message with that call when the person has answered, not
+    before, so while the hook's record is newer than everything in the transcript it is the call being waited
+    on: it ends the turn's text, and its time is added to the id (a second question in one turn is another
+    thing to answer). Without such a record the turn is given only if the transcript itself ends on the call,
+    as earlier versions wrote it: a reader without the call can only guess what is asked. None otherwise."""
+    said, prompt, newest, interrupted, spoke, calls = [], None, None, False, False, []
     for entry in _messages_back(entries):
         if entry["type"] == "user":
             if _is_interruption(entry):
@@ -356,16 +382,67 @@ def last_turn(entries, waiting=False):
             if b.get("type") == "text" and b.get("text", "").strip():
                 said.append(b["text"].strip())
             elif b.get("type") == "tool_use" and final:
-                asks = True
-                said.append(f"[tool call {b.get('name')}: {json.dumps(b.get('input'), ensure_ascii=False)[:TOOL_CHARS]}]")
+                calls.append(_call(b.get("name"), b.get("input")))
+                said.append(calls[-1])
     newest = newest or prompt
-    if newest is None or (waiting and not interrupted and not asks):
+    if newest is None:
         return None
+    reply_id = newest["uuid"]
+    if waiting and not interrupted:
+        if asked and asked[0] / 1e9 + ASKED_SLACK_SECONDS >= _epoch(newest.get("timestamp")):
+            # the hook's word on what is asked, not a call the transcript ends on (one made alongside it, say)
+            said = [_call(asked[1], asked[2])] + [line for line in said if line not in calls]
+            reply_id = f"{reply_id}+{asked[0]}"
+        elif not calls:
+            return None
     text = "\n\n".join(reversed(said))[-TURN_CHARS:]
     if prompt is not None:
-        asked = "\n".join(b.get("text", "") for b in _blocks(prompt["message"].get("content")) if b.get("type") == "text")
-        text = f"USER ASKED:\n{asked.strip()[:PROMPT_CHARS]}\n\nSESSION SAID:\n{text}"
-    return text, newest["uuid"], interrupted
+        wanted = "\n".join(b.get("text", "") for b in _blocks(prompt["message"].get("content")) if b.get("type") == "text")
+        text = f"USER ASKED:\n{wanted.strip()[:PROMPT_CHARS]}\n\nSESSION SAID:\n{text}"
+    return text, reply_id, interrupted
+
+
+def asked_calls(live):
+    """What the Claude Code hook has recorded for each session in `live` (session ids): sessionId -> (when in epoch
+    nanoseconds, tool name, tool input) of the call it last stopped to ask its person about. The hook writes its
+    input, as Claude Code gives it (session_id, tool_name, tool_input), to a file per Claude Code process in
+    ASKED_DIR each time a permission prompt or a question is about to be shown; the newest file of a session
+    counts. Whether that call is still waiting for its answer is for last_turn to say. A file of a session that
+    is no longer alive, or one that cannot be read, is removed once ASKED_FORGET_SECONDS old."""
+    found, seen = {}, set()
+    try:
+        files = list(os.scandir(ASKED_DIR))
+    except OSError:
+        files = []
+    for file in files:
+        try:
+            st = file.stat()
+        except OSError:
+            continue
+        seen.add(file.path)
+        known = _asked.get(file.path)
+        if known is None or known[0] != (st.st_mtime_ns, st.st_size):
+            sid = name = tool_input = None
+            if file.name.endswith(".json") and not file.name.startswith("."):  # not one the hook is still writing
+                try:
+                    with open(file.path, encoding="utf-8", errors="replace") as fh:
+                        record = json.load(fh)
+                    sid, name, tool_input = record["session_id"], record["tool_name"], record.get("tool_input")
+                except (OSError, ValueError, KeyError, TypeError):
+                    sid = None
+            known = _asked[file.path] = ((st.st_mtime_ns, st.st_size), sid, name, tool_input)
+        _, sid, name, tool_input = known
+        if isinstance(sid, str) and sid in live:
+            if sid not in found or found[sid][0] < st.st_mtime_ns:
+                found[sid] = (st.st_mtime_ns, name, tool_input)
+        elif time.time() - st.st_mtime > ASKED_FORGET_SECONDS:
+            try:
+                os.unlink(file.path)
+            except OSError:
+                pass
+    for path in [p for p in _asked if p not in seen]:
+        del _asked[path]
+    return found
 
 
 def read_transcript(path):
@@ -382,17 +459,20 @@ def read_transcript(path):
     return entries
 
 
-def add_last_turn(session):
+def add_last_turn(session, asked=None):
     """Adds `reply` and `replyId` to a used session that has stopped (at rest, or waiting on the person with what
-    it is waiting on in its transcript), and `interrupted` when the person stopped its last turn."""
+    it is waiting on known: `asked`, its entry in asked_calls, or the end of its transcript), and `interrupted`
+    when the person stopped its last turn."""
     if not session.get("used") or session.get("status") not in AT_REST:
         return
-    sid, mark = session["sessionId"], (session.get("activeAt"), session.get("status"))
+    waiting = session["status"] == "waiting"
+    asked = asked if waiting else None
+    sid, mark = session["sessionId"], (session.get("activeAt"), session.get("status"), asked and asked[0])
     known = _turns.get(sid)
     if known is None or known[0] != mark:
         path = find_transcript(sid, session.get("cwd"))
         try:
-            turn = last_turn(read_transcript(path), waiting=session["status"] == "waiting") if path else None
+            turn = last_turn(read_transcript(path), waiting=waiting, asked=asked) if path else None
         except OSError:
             return
         known = _turns[sid] = (mark, turn)
@@ -414,11 +494,12 @@ def snapshot():
     except Exception as exc:  # the hub shows the host as not answering; say why
         out["error"] = str(exc)[:300]
         return out
+    live = {s.get("sessionId") for s in out["sessions"]}
+    asked = asked_calls(live)
     for session in out["sessions"]:
         add_transcript_facts(session)
-        add_last_turn(session)
+        add_last_turn(session, asked.get(session.get("sessionId")))
         add_cost(session)
-    live = {s.get("sessionId") for s in out["sessions"]}
     for cache in (_paths, _facts, _turns, _costs):
         for sid in [k for k in cache if k not in live]:
             del cache[sid]

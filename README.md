@@ -70,7 +70,7 @@ git clone https://github.com/chrisbeach/claude-agent-control.git ~/claude-agent-
 ~/claude-agent-control/install.sh
 ```
 
-It asks which machines to show, sets up the hub as a service, offers to add a
+It asks which machines to show, sets up the hub on this one as a service, offers to add a
 [hook](hub/README.md#what-is-left-to-do) to Claude Code's settings and flashes the board
 over USB: use its socket marked `USB`, not `UART1`. Unplug and replug the board
 afterwards, then choose your Wi-Fi on its screen:

@@ -9,12 +9,12 @@
 #   ./install.sh --yes ...   take the default answer to every yes/no question
 #   ./install.sh --no-flash ...   build the firmware and stop there: no board needed
 #
-# It asks for what it needs (the machines to show, the time zone; the Wi-Fi is chosen
-# on the display's own screen) and keeps what is already there: a device key, hub/.env and firmware/secrets.ini are
+# It asks only for what it cannot find out (the Wi-Fi is chosen on the display's own screen)
+# and keeps what is already there: a device key, hub/.env and firmware/secrets.ini are
 # never overwritten, so it is safe to run again, for instance after a git pull.
-# An answer can be given beforehand in the environment: AC_HOSTS, AC_WIFI_SSID,
-# AC_WIFI_PASSWORD, AC_HUB_URL, AC_DEVICE_KEY, AC_HOSTNAME, AC_TIMEZONE,
-# AC_ROTATE_180 (0 or 1), AC_UPLOAD_PORT.
+# An answer, or a setting other than the default, can be given in the environment:
+# AC_HOSTS, AC_WIFI_SSID, AC_WIFI_PASSWORD, AC_HUB_URL, AC_DEVICE_KEY, AC_HOSTNAME (the
+# display's name), AC_TIMEZONE, AC_ROTATE_180 (0 or 1), AC_UPLOAD_PORT.
 #
 # Linux and macOS (bash 3.2 or later), any CPU PlatformIO has an ESP32 toolchain
 # for. hub/README.md and firmware/README.md list the same steps by hand.
@@ -365,6 +365,10 @@ hook_tool() {
 machine_name() { if [ "$1" = . ]; then printf '%s' "$THIS"; else printf '%s' "$1"; fi; }
 
 install_hub() {
+    step "The hub"
+    ok "The hub is a small program that runs on this machine: it collects your Claude Code"
+    ok "sessions, and the display shows what it collects."
+
     step "The hub: Python packages"
     local vpy="$HUB/.venv/bin/python"
     if ! "$vpy" -c "import sys; sys.exit(sys.version_info < (3, 10))" 2>/dev/null || ! venv_pip "$HUB/.venv" --version >/dev/null 2>&1; then
@@ -645,7 +649,7 @@ and plug the board in again. Then: ./install.sh firmware"
 }
 
 write_secrets() {
-    local key hub_url=""
+    local key
     if [ -n "${AC_WIFI_SSID:-}" ]; then  # else it is chosen on the board's screen
         ask_setting AC_WIFI_SSID wifi_ssid "Wi-Fi network name"
         ask_setting AC_WIFI_PASSWORD wifi_password "Wi-Fi password (not shown)" "" secret
@@ -653,18 +657,19 @@ write_secrets() {
 
     key="$(local_device_key)"
     if [ -n "$key" ]; then
-        hub_url="$(hub_address)"
-        if [ -n "$(mdns_name)" ]; then
-            ok "The board finds the hub on this machine by its mDNS name, whatever IP address it has."
-        else
-            ok "The board must reach the hub on this machine by an address that stays the same"
-            ok "(a DHCP reservation on your router is safest)."
+        if [ -z "${AC_HUB_URL:-}" ]; then
+            AC_HUB_URL="$(hub_address)"
+            ok "The display will use the hub on this machine, at $AC_HUB_URL"
+            [ -n "$(mdns_name)" ] || warn "Reserve that IP address for this machine in your router's settings: the display looks for the hub there."
         fi
-    else
-        ok "No hub is set up on this machine, so say where yours is. On the hub's machine,"
-        ok "the key is in $KEY_FILE_DEFAULT"
+    elif [ -z "${AC_HUB_URL:-}" ] || [ -z "${AC_DEVICE_KEY:-}" ]; then
+        ok "The display gets your sessions from the hub, a program on a machine that is always on."
+        ok "This machine has none. If no other has either, stop here (Ctrl-C) and run ./install.sh hub"
+        ok "on the one it should run on. If one has, two things from it are needed:"
+        ok "  its address: http://, its name or IP address, then :8767, such as http://my-server.local:8767"
+        ok "  its device key: what this prints there: cat ~/.config/agent-control/device_key"
     fi
-    ask AC_HUB_URL "The hub's address" "$hub_url"
+    ask AC_HUB_URL "The hub's address"
     case "$AC_HUB_URL" in http://*|https://*) ;; *) AC_HUB_URL="http://$AC_HUB_URL" ;; esac
     case "$AC_HUB_URL" in https://*|http://*:[0-9]*) ;; *) AC_HUB_URL="${AC_HUB_URL%/}:8767" ;; esac
     AC_HUB_URL="${AC_HUB_URL%/}"
@@ -682,8 +687,10 @@ write_secrets() {
            confirm "Carry on with that address?" y || die "Run this again when the hub answers." ;;
     esac
 
-    ask_setting AC_HOSTNAME hostname "The board's name on your network" agent-display
-    ask_setting AC_TIMEZONE timezone "Time zone for its clock: auto takes the hub's, or a POSIX TZ string" auto
+    AC_HOSTNAME="${AC_HOSTNAME:-agent-display}"
+    AC_TIMEZONE="${AC_TIMEZONE:-auto}"  # the hub's
+    check_setting "AC_HOSTNAME setting" hostname "$AC_HOSTNAME"
+    check_setting "AC_TIMEZONE setting" timezone "$AC_TIMEZONE"
     if [ -z "${AC_ROTATE_180:-}" ]; then
         AC_ROTATE_180=0
         if confirm "Will your case or stand hold the board with its USB sockets at the top?" n; then AC_ROTATE_180=1; fi
@@ -704,7 +711,7 @@ for line in open(example, encoding="utf-8").read().splitlines():
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
     )
-    ok "Wrote firmware/secrets.ini (the status LEDs and the rest are in there to edit)"
+    ok "Wrote firmware/secrets.ini (the display's name, time zone and status LEDs are in there to edit)"
 }
 
 install_firmware() {

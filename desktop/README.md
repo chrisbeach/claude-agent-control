@@ -51,6 +51,11 @@ It looks for a window owned by the session's parent processes. If none matches (
 or a shared terminal process), it briefly sets a marker in the terminal title and finds
 the window by that. A session in a background tab can't be found.
 
+A [background session](https://code.claude.com/docs/en/agent-view) (`claude --bg`,
+`/background`, or `←` on an empty prompt) has no window. Tapping one opens a terminal
+running `claude attach`, in the same terminal program as **+**; tapping it again raises
+that terminal. Closing it leaves the session running; `claude stop <id>` ends it.
+
 ## Troubleshooting
 
 | The display says | Fix |

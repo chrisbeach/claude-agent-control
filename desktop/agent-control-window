@@ -30,12 +30,17 @@ window now showing it, and puts the title back. On GNOME under Wayland only code
 inside gnome-shell may raise a window, so the asking goes over D-Bus to the
 Agent Control extension (desktop/extension).
 
+A background session (`claude --bg`, /background, or the left arrow on an empty
+prompt) runs with no window at all. When no window shows one, `raise` opens a
+terminal running `claude attach <id>`, which the next tap finds again.
+
 Python standard library only. /usr/bin/python3, so that a conda or venv python
 first on PATH is not the one a desktop launcher or an SSH command picks up.
 """
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import secrets
@@ -55,6 +60,9 @@ CALL_TIMEOUT = 3
 TITLE_WAIT = 1.0   # the marker shows in the title in ~25 ms on an idle desktop; this covers a busy one
 WINDOW_WAIT = 5.0  # a new terminal's window maps well within this
 DEFAULT_TERMINAL = "ptyxis -s --"
+LAUNCHER = "applications/agent-control-new.desktop"  # install.sh's, which holds the terminal the person chose
+COMMAND_TIMEOUT = 3
+BACKGROUND_ID = re.compile(r"\A[A-Za-z0-9]+\Z")
 # Where `claude` may be installed, tried in this order when it is not on PATH (a
 # desktop launcher and a systemd unit have a bare one). A copy of the hub's, in
 # hub/agent_control/probe.py, as is find_claude: this program is installed on its
@@ -244,6 +252,12 @@ def cmd_raise(args: list[str]) -> int:
     verdict = by_process(pid)
     if verdict in ("notfound", "ambiguous"):
         verdict = by_title(pty)
+    if verdict == "notfound":
+        session = background_session(pid)
+        if session is not None:
+            verdict = attach(session)
+            if verdict not in ("raised", "refused"):
+                raise Failure("Could not open that background session", f"its terminal's window: {verdict}")
     if verdict == "raised":
         highlight(mark)
         return 0
@@ -267,14 +281,15 @@ def find_claude():
     return None
 
 
-def raise_when_shown(proc: subprocess.Popen) -> str:
+def raise_when_shown(pid: int, running) -> str:
     """Raise the new terminal's window as soon as it maps: owned by the process
-    started, or by one of its children (a wrapper script). A window is listed a
+    started, or by one of its children (a wrapper script), for as long as running()
+    says it is there. A window is listed a
     moment before it can take the focus, so "refused" is asked again until the
     time is up."""
     deadline = time.monotonic() + WINDOW_WAIT
-    while proc.poll() is None:
-        verdicts = [call("FocusWindowByPid", str(pid)) for pid in descendants(proc.pid)]
+    while running():
+        verdicts = [call("FocusWindowByPid", str(pid)) for pid in descendants(pid)]
         settled = [v for v in verdicts if v not in ("notfound", "refused")]
         if settled:
             return settled[0]
@@ -282,6 +297,75 @@ def raise_when_shown(proc: subprocess.Popen) -> str:
             return "refused" if "refused" in verdicts else "notfound"
         time.sleep(0.1)
     return "closed"
+
+
+def run(*argv: str) -> subprocess.CompletedProcess | None:
+    """A short command's result; None when it could not be run or did not answer in time."""
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")  # where systemctl --user finds the manager
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=COMMAND_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def background_session(pid: int) -> dict | None:
+    """The `claude agents --json` entry of the background session this process runs; None when it is not one."""
+    claude = find_claude()
+    done = run(claude, "agents", "--json") if claude else None
+    if done is None or done.returncode != 0:
+        return None
+    try:
+        sessions = json.loads(done.stdout)
+    except ValueError:
+        return None
+    for session in sessions if isinstance(sessions, list) else ():
+        if (isinstance(session, dict) and session.get("pid") == pid and session.get("kind") == "background"
+                and BACKGROUND_ID.match(str(session.get("id") or ""))):
+            return session
+    return None
+
+
+def chosen_terminal() -> list[str]:
+    """The terminal command the "+" launcher was installed with, else the default."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    try:
+        line = next(l for l in Path(data, LAUNCHER).read_text().splitlines() if l.startswith("Exec="))
+        argv = shlex.split(line[len("Exec="):])
+        return shlex.split(argv[argv.index("--terminal") + 1])
+    except (OSError, StopIteration, ValueError, IndexError):
+        return shlex.split(DEFAULT_TERMINAL)
+
+
+def attach(session: dict) -> str:
+    """Show a background session in a terminal, and raise that; answers as raise_when_shown does.
+
+    The terminal is a service of the user's systemd manager, as the hub's "+" makes it: this
+    program runs under the hub or an SSH login, has no display of its own and must not take
+    the terminal with it. The service is named after the session, so a second tap finds the
+    terminal of the first."""
+    unit = f"agent-control-attach-{session['id']}.service"
+
+    def main_pid() -> int:
+        """The terminal's process; 0 when it is not running."""
+        shown = run("systemctl", "--user", "show", "-p", "MainPID", "--value", unit)
+        text = shown.stdout.strip() if shown else ""
+        return int(text) if text.isdigit() else 0
+
+    pid = main_pid()
+    if not pid:
+        directory = str(session.get("cwd") or "")
+        if not os.path.isdir(directory):
+            directory = os.path.expanduser("~")
+        started = run("systemd-run", "--user", "--collect", "--quiet", "--unit", unit,
+                      "--description", f"Claude Code background session {session['id']}, opened from the agent-control display",
+                      "-p", "Type=exec", "-p", "KillMode=process", "--",
+                      *chosen_terminal(), "/bin/sh", "-c", HOLD, "sh", directory, find_claude(), "attach", session["id"])
+        pid = main_pid()  # asked whatever systemd-run said: another tap may have been first
+        if not pid:
+            raise Failure("Could not open a terminal for that background session",
+                          started.stderr.strip()[-200:] if started else "systemd-run did not answer")
+    return raise_when_shown(pid, lambda: Path(f"/proc/{pid}").exists())
 
 
 def cmd_new(args: list[str]) -> int:
@@ -315,7 +399,7 @@ def cmd_new(args: list[str]) -> int:
     # From here on the terminal is open whatever happens to its window: say why it
     # is not in front (to the journal, under a launcher), and stay with it.
     try:
-        verdict = raise_when_shown(proc)
+        verdict = raise_when_shown(proc.pid, lambda: proc.poll() is None)
         if verdict == "raised":
             highlight(mark)
         elif verdict != "closed":

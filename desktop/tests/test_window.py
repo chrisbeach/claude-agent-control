@@ -4,6 +4,7 @@
 """
 import importlib.machinery
 import importlib.util
+import json
 import os
 import select
 import subprocess
@@ -140,6 +141,7 @@ def test_raise_says_why_no_window_was_raised(acw, monkeypatch, verdict, reason):
     monkeypatch.setattr(acw, "pty_of", lambda pid: "/dev/pts/9")
     monkeypatch.setattr(acw, "by_process", lambda pid: "notfound")
     monkeypatch.setattr(acw, "by_title", lambda pty: verdict)
+    monkeypatch.setattr(acw, "background_session", lambda pid: None)
     with pytest.raises(acw.Failure, match=reason):
         acw.cmd_raise([str(os.getpid())])
 
@@ -174,6 +176,92 @@ def test_pty_of_reads_the_standard_streams(acw):
         assert acw.pty_of(proc.pid) == os.ttyname(slave)
     finally:
         proc.kill(), proc.wait(), os.close(master), os.close(slave)
+
+
+# ---- background sessions -----------------------------------------------------
+
+BACKGROUND = {"pid": 4242, "id": "f09dabf8", "kind": "background", "cwd": "/", "sessionId": "x"}
+
+
+def raise_background(acw, monkeypatch, by_title, attach):
+    monkeypatch.setattr(acw, "pty_of", lambda pid: "/dev/pts/9")
+    monkeypatch.setattr(acw, "by_process", lambda pid: "notfound")
+    monkeypatch.setattr(acw, "by_title", lambda pty: by_title)
+    monkeypatch.setattr(acw, "background_session", lambda pid: BACKGROUND)
+    monkeypatch.setattr(acw, "attach", attach)
+    ext = Extension(lambda method, args: "highlighted")
+    monkeypatch.setattr(acw, "call", ext)
+    assert acw.cmd_raise([str(os.getpid()), "--highlight", "done", "X"]) == 0
+    assert ext.calls == [("Highlight", "'done'", "'X'")]
+
+
+def test_raise_opens_a_background_session_no_window_shows(acw, monkeypatch):
+    opened = []
+    raise_background(acw, monkeypatch, "notfound", lambda session: opened.append(session["id"]) or "raised")
+    assert opened == ["f09dabf8"]
+
+
+def test_raise_opens_nothing_when_a_window_already_shows_the_background_session(acw, monkeypatch):
+    raise_background(acw, monkeypatch, "raised", lambda session: pytest.fail("opened a second terminal"))
+
+
+def test_a_background_terminal_that_shows_no_window_is_a_failure(acw, monkeypatch):
+    with pytest.raises(acw.Failure, match="Could not open that background session"):
+        raise_background(acw, monkeypatch, "notfound", lambda session: "closed")
+
+
+@pytest.mark.parametrize("listed, found", [
+    ([BACKGROUND], True),
+    ([{**BACKGROUND, "kind": "interactive"}], False),
+    ([{**BACKGROUND, "pid": 1}], False),
+    ([{**BACKGROUND, "id": "--help"}], False),
+    ({}, False),
+])
+def test_background_session_is_read_from_the_clis_list(acw, monkeypatch, tmp_path, listed, found):
+    claude = tmp_path / "claude"
+    claude.write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(listed)}\nEOF\n")
+    claude.chmod(0o755)
+    monkeypatch.setenv("CLAUDE_BIN", str(claude))
+    assert acw.background_session(4242) == (BACKGROUND if found else None)
+
+
+def attach_with(acw, monkeypatch, pids):
+    """attach(), with systemd stood in for: `pids` are its answers for the terminal's process."""
+    ran = []
+
+    def run(*argv):
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, f"{pids.pop(0)}\n" if argv[0] == "systemctl" else "", "")
+    monkeypatch.setenv("CLAUDE_BIN", "/bin/claude")
+    monkeypatch.setattr(acw, "run", run)
+    monkeypatch.setattr(acw, "chosen_terminal", lambda: ["foot"])
+    monkeypatch.setattr(acw, "raise_when_shown", lambda pid, running: f"raised {pid}")
+    return acw.attach(BACKGROUND), [argv for argv in ran if argv[0] == "systemd-run"]
+
+
+def test_attach_opens_a_terminal_on_the_session(acw, monkeypatch):
+    verdict, started = attach_with(acw, monkeypatch, [0, 77])
+    assert verdict == "raised 77"
+    assert "agent-control-attach-f09dabf8.service" in started[0]
+    assert started[0][-9:] == ("foot", "/bin/sh", "-c", acw.HOLD, "sh", "/", "/bin/claude", "attach", "f09dabf8")
+
+
+def test_attach_raises_the_terminal_an_earlier_tap_opened(acw, monkeypatch):
+    assert attach_with(acw, monkeypatch, [77]) == ("raised 77", [])
+
+
+def test_attach_says_when_no_terminal_opened(acw, monkeypatch):
+    with pytest.raises(acw.Failure, match="Could not open a terminal"):
+        attach_with(acw, monkeypatch, [0, 0])
+
+
+def test_the_terminal_is_the_one_the_launcher_was_installed_with(acw, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert acw.chosen_terminal() == ["ptyxis", "-s", "--"]
+    (tmp_path / "applications").mkdir()
+    (tmp_path / "applications" / "agent-control-new.desktop").write_text(
+        '[Desktop Entry]\nExec=/x/agent-control-window new --highlight idle "NEW SESSION" --terminal "alacritty -e"\n')
+    assert acw.chosen_terminal() == ["alacritty", "-e"]
 
 
 # ---- new ---------------------------------------------------------------------

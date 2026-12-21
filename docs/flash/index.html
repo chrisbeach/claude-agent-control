@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Claude Agent Control: install the display's firmware</title>
-<meta name="description" content="Install the Claude Agent Control firmware on a Waveshare ESP32-S3-Touch-LCD-7 from the browser, then set it up from a phone.">
+<meta name="description" content="Install the Claude Agent Control firmware on a Waveshare ESP32-S3-Touch-LCD-7 from the browser, then choose its Wi-Fi on its own screen.">
 <!-- ESP Web Tools (https://esphome.github.io/esp-web-tools/), pinned: the install button and its dialog. -->
 <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
@@ -58,23 +58,22 @@
 
   <p>
     This puts the firmware on a <strong>Waveshare ESP32-S3-Touch-LCD-7</strong> (800&times;480) over USB,
-    straight from the browser. The board then sets itself up from your phone: no build, no settings file.
+    straight from the browser. You then choose your Wi-Fi on the board's own screen: no build, no settings file.
   </p>
 
   <h2>You need</h2>
   <ul>
     <li>The board and a USB-C <em>data</em> cable (a charge-only cable shows no device).</li>
     <li>Chrome, Edge or another browser with Web Serial, on a computer. Safari and iPhones/iPads have none.</li>
-    <li>A hub running on a machine on your network: see
-      <a href="https://github.com/chrisbeach/claude-agent-control#readme">the README</a>. You will give the board its
-      address (such as <code>http://my-hub.local:8767</code>) and its device key
-      (<code>~/.config/agent-control/device_key</code> on that machine).</li>
+    <li>2.4 GHz Wi-Fi with a WPA2 or WPA3 password.</li>
+    <li>An always-on Linux machine or Mac for the hub, which you install in step 3.</li>
   </ul>
 
   <h2>1. Install</h2>
   <ol>
     <li>Connect the board's socket marked <strong>USB</strong> (not <strong>UART1</strong>) to this computer.</li>
-    <li>Press the button and pick the board's port (an Espressif <em>USB JTAG/serial debug unit</em>).</li>
+    <li>Press the button and pick the board's port (an Espressif <em>USB JTAG/serial debug unit</em>).
+      Not in the list? Cancel, and try another cable: many only charge.</li>
     <li>Choose whether to erase the board first: yes for a board that has run anything else. Either way, an install
       from here starts the board from scratch, settings included.</li>
   </ol>
@@ -95,19 +94,29 @@
     it can stay in its download mode (backlight on, screen black) until it is restarted that way.
   </p>
 
-  <h2>2. Set it up from your phone</h2>
+  <h2>2. Choose your Wi-Fi on its screen</h2>
   <ol>
-    <li>The screen says <strong>SETUP</strong>: <code>JOIN WI-FI AGENT-CONTROL-XXXX, THEN OPEN 192.168.4.1</code>.
-      That open Wi-Fi network is the board's own.</li>
-    <li>Join it from a phone or laptop. Its settings page opens by itself; if not, open
-      <code>http://192.168.4.1/</code>.</li>
-    <li>Give it your Wi-Fi (2.4 GHz: the board has no 5 GHz radio), the hub's address and device key, and, if you like,
-      a time zone and a name for the board. Save.</li>
-    <li>It restarts, joins your Wi-Fi, closes its own network and shows your Claude Code sessions.</li>
+    <li>The screen lists the networks it hears. Tap yours, type its password and tap <strong>JOIN</strong>.</li>
+    <li>The board restarts on your Wi-Fi. Until it has a hub, it shows the address of its own settings page.</li>
   </ol>
   <p class="note">
-    The board keeps these settings through restarts and over-the-air updates. If it cannot join its Wi-Fi within a minute of
-    starting (a changed password, say), it opens its own network again so you can put them right.
+    For a hidden network, use a phone: join the board's own open network, <code>AGENT-CONTROL-XXXX</code>, and fill in the
+    page that opens (or open <code>http://192.168.4.1/</code>).
+  </p>
+
+  <h2>3. Connect it to a hub</h2>
+  <p>
+    On the machine that will run the hub, follow
+    <a href="https://github.com/chrisbeach/claude-agent-control#install">the README</a> to run <code>install.sh</code>. It
+    finds the board on your network and connects it, and your Claude Code sessions appear.
+  </p>
+  <p class="note">
+    If it does not find the board, open the address on the board's screen and enter the hub's address (such as
+    <code>http://my-hub.local:8767</code>) and device key (<code>~/.config/agent-control/device_key</code> on the hub's machine).
+  </p>
+  <p class="note">
+    The board keeps its settings through restarts and over-the-air updates. If it cannot join its Wi-Fi within a minute of
+    starting (a changed password, say), it lists the networks again.
   </p>
 
   <h2>Later updates</h2>

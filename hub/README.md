@@ -21,7 +21,8 @@ Needs Python 3.10+ here, and on every other machine `claude` (2.1.162+) plus `py
 `claude` is found in the usual install locations (Homebrew, npm, nvm, Volta, Bun,
 `~/.local/bin`), or set `CLAUDE_BIN`.
 
-`../install.sh hub` does everything below and installs a service. By hand:
+`../install.sh hub` does everything below and installs a service; without `hub`, it also
+connects a display it finds on your network. By hand:
 
     python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
     mkdir -p ~/.config/agent-control
@@ -122,7 +123,7 @@ login, whichever machine the session is on. One that fails is tried again, less 
 
 A session waiting at a permission prompt or a question gets its line only with a Claude
 Code hook on its machine; without it the row says INPUT NEEDED or PERMISSION PROMPT.
-`../install.sh hub` offers to add it, or:
+`../install.sh hub` offers to add it where it is missing, or:
 
     python3 agent_control/claude_hook.py                      # this machine
     ssh <machine> python3 - < agent_control/claude_hook.py    # another machine
@@ -130,7 +131,7 @@ Code hook on its machine; without it the row says INPUT NEEDED or PERMISSION PRO
 It adds one `PermissionRequest` entry to Claude Code's `~/.claude/settings.json` that
 saves the pending call to `~/.cache/agent-control/asked/`, readable by you only. It
 decides nothing, and running sessions use it from their next prompt. `--remove` takes it
-out; `--show` prints the settings block and changes nothing.
+out; `--check` says whether it is there and `--show` prints the settings block, changing nothing.
 
 ## Usage gauges
 

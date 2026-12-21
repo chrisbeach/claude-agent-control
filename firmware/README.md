@@ -20,7 +20,8 @@ qualifying purchases.</sub>
 ## Build and flash
 
 `../install.sh firmware` installs PlatformIO, writes `secrets.ini`, builds and flashes,
-through the board's socket marked `USB` (not `UART1`).
+through the board's socket marked `USB` (not `UART1`). The Wi-Fi is then chosen on the
+screen, or built in with `AC_WIFI_SSID` and `AC_WIFI_PASSWORD` in the environment.
 Afterwards `./pio` runs that PlatformIO. With your own PlatformIO (core 6.2+, Python
 3.10–3.14):
 
@@ -45,10 +46,19 @@ or with:
 The key is taken from `--key`, `$DEVICE_KEY` or `secrets.ini`. `timezone` applies at
 once; most others after a restart. `pio run -t erase_upload` clears everything.
 
-**Setup mode**: if the board has no Wi-Fi or can't join within 60 s of starting, it
-opens an open network `AGENT-CONTROL-XXXX`. Join it from a phone and the settings page
-opens (or browse to `http://192.168.4.1/`). Once the board has a device key, its page
-shows nothing and changes nothing without that key.
+**Setup mode**: if the board has no Wi-Fi or can't join within 60 s of starting, its
+screen lists the networks it can join (2.4 GHz, with a WPA2 or WPA3 password). Tap one and
+type its password; it is stored once the board has joined.
+
+![Setup mode: a network is tapped, its password typed on the on-screen keyboard, and JOIN tapped](../docs/screenshots/setup.gif)
+
+Without a hub, the screen then gives the address of the board's settings page. Open it to
+enter the hub's address and device key, or run `../install.sh` on the hub's machine, which
+sends them.
+
+Or from a phone, for a hidden network say: join the board's own open network,
+`AGENT-CONTROL-XXXX`, and the settings page opens (or browse to `http://192.168.4.1/`).
+Once the board has a device key, that page shows nothing and changes nothing without it.
 
 ## Over-the-air updates and the board's own pages
 

@@ -68,15 +68,19 @@ git clone https://github.com/chrisbeach/claude-agent-control.git ~/claude-agent-
 ~/claude-agent-control/install.sh
 ```
 
-It asks which machines to show and your Wi-Fi details, sets up the hub as a service,
-offers to add a [hook](hub/README.md#what-is-left-to-do) to Claude Code's settings and
-flashes the board over USB: use its socket marked `USB`, not `UART1`. Unplug and replug
-the board afterwards. It is safe to re-run;
-`./install.sh --help` lists the options (`hub` or `firmware` only, `--yes`, `--no-flash`).
+It asks which machines to show, sets up the hub as a service, offers to add a
+[hook](hub/README.md#what-is-left-to-do) to Claude Code's settings and flashes the board
+over USB: use its socket marked `USB`, not `UART1`. Unplug and replug the board
+afterwards, then choose your Wi-Fi on its screen:
 
-No toolchain? Use the [browser flasher](https://chrisbeach.github.io/claude-agent-control/flash/)
-(Chrome or Edge), then set the board up from a phone in setup mode. The hub still needs
-`./install.sh hub`.
+![Setting up the board: a network is tapped in the list, its password typed on the on-screen keyboard, and JOIN tapped](docs/screenshots/setup.gif)
+
+No toolchain? Flash the board from the
+[browser](https://chrisbeach.github.io/claude-agent-control/flash/) (Chrome or Edge) and
+choose its Wi-Fi first. `install.sh` then finds it on your network and connects it to the hub.
+
+`install.sh` is safe to re-run; `--help` lists the options (`hub` or `firmware` only,
+`--yes`, `--no-flash`).
 
 Manual steps: [hub](hub/README.md#install-and-run), [firmware](firmware/README.md#build-and-flash).
 
@@ -93,11 +97,7 @@ To remove it, see [hub/README.md](hub/README.md#removing-it).
 A firmware that can't reach the hub within 10 minutes rolls back.
 
 Change settings at `http://agent-display.local/` or with `tools/board_settings.py push`.
-If the board can't join Wi-Fi within a minute, it opens an `AGENT-CONTROL-XXXX` network
-with a setup page:
-
-![The screen in setup mode: SETUP, JOIN WI-FI AGENT-CONTROL-1A2B, THEN OPEN 192.168.4.1](docs/screenshots/setup.png)
-
+If the board can't join its Wi-Fi within a minute of starting, it lists the networks again.
 Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 
 ## Troubleshooting
@@ -105,8 +105,9 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 | Screen | Fix |
 |---|---|
 | Black, backlight on, after USB flash | Unplug and replug. |
-| (The installer finds no board) | Use the socket marked `USB`, not `UART1`, and a data cable. |
-| SETUP: JOIN WI-FI AGENT-CONTROL-… | Wrong Wi-Fi details or 5 GHz only: join that network and fix them. |
+| (The installer or browser finds no board) | Use the socket marked `USB`, not `UART1`, and a data cable. |
+| CHOOSE YOUR WI-FI NETWORK | Tap yours. Not listed? It must be 2.4 GHz with a WPA2 or WPA3 password; for a hidden one, [use a phone](firmware/README.md#settings-and-setup-mode). |
+| SETUP: OPEN HTTP://… | Run `./install.sh` on the hub's machine, or open that page and enter the hub's address and key. |
 | NO LINK TO THE HUB | Wrong hub address, hub not running, or port 8767 blocked. |
 | WRONG DEVICE KEY | Give the board the hub's key on its settings page. |
 | A machine shows OFF | `curl http://<hub>:8767/healthz` says why, in ssh's own words. |

@@ -60,6 +60,7 @@ DEMOS = {
     "hosts": ("fixtures/fleet_many.json",
               "wait:1200;tap:host:BUILDBOX;wait:2200;tap:host:NAS;wait:2200;tap:host:NAS;wait:1400"),
     "new": ("fixtures/fleet_mixed.json", "wait:1200;tap:plus;wait:1800;opened;wait:6000"),
+    "setup": ("setup", "wait:1600;" + TYPE_PASSWORD + ";wait:600;tap:at:722,96;wait:1600;joined;wait:2600"),
 }
 FRAME_MS = 40  # sim_main.c's FRAME_MS: one frame per LVGL pump
 FINGER_R = 28  # px: the circle shown while the finger is down ...

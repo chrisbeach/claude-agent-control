@@ -368,6 +368,39 @@ more() { ok "More about this: $DOCS/$1"; }
 
 machine_name() { if [ "$1" = . ]; then printf '%s' "$THIS"; else printf '%s' "$1"; fi; }
 
+# What there is now, what is still to do if anything, and what is optional.
+finish() {
+    local helper="$HOME/.local/bin/agent-control-window" plus
+    step "Done"
+    if [ -n "$board_name" ] && [ "$do_hub" = 1 ]; then
+        ok "Agent Control is set up: the display shows the Claude Code sessions on your machines."
+    elif [ -n "$board_name" ]; then
+        ok "The display is set up."
+    elif [ "$do_hub" = 1 ]; then
+        ok "The hub is set up. To add a display, run ./install.sh on this machine."
+    else
+        ok "The firmware is built, and not yet on a board."
+    fi
+
+    if [ "$do_hub" = 1 ]; then
+        plus="$(hub_setting AGENT_CONTROL_NEW_SESSION_HOST)"
+        if [ -n "$(hub_setting AGENT_CONTROL_FOCUS_COMMAND)" ]; then
+            ok "Tap a session on the display to bring its window to the front${plus:+, or + to open a new session on $plus}."
+            if [ -x "$helper" ] && ! "$helper" check >/dev/null 2>&1; then
+                warn "Before that works here, log out of your desktop and back in once: GNOME loads the new extension only then."
+            fi
+        else
+            ok "Tapping a session will not bring its window to the front yet. If you would like that, your desktop"
+            ok "needs a command that does it: $DOCS/hub/README.md#tap-to-raise-a-window"
+        fi
+    fi
+    if [ -n "$board_name" ]; then
+        ok "To change the display's Wi-Fi, name or time zone, or turn its picture upside down, open http://$board_name.local/"
+    fi
+    ok "To update Agent Control later: $DOCS/README.md#updating-and-settings"
+    ok "Optional extras, such as status LEDs: $DOCS/README.md#optional-extras"
+}
+
 install_hub() {
     step "The hub"
     ok "The hub is a small program that runs on this machine: it collects your Claude Code"
@@ -502,8 +535,8 @@ PY
             hub_set AGENT_CONTROL_FOCUS_COMMAND
             [ -n "$(hub_setting AGENT_CONTROL_NEW_SESSION_HOST)" ] || hub_set AGENT_CONTROL_NEW_SESSION_HOST "$THIS"
             [ -n "$(hub_setting AGENT_CONTROL_NEW_SESSION_LAUNCHER)" ] || hub_set AGENT_CONTROL_NEW_SESSION_LAUNCHER agent-control-new
-            ok "Installed, and set in hub/.env. Log out and back in once: gnome-shell loads an extension only at login."
-            ok "The + opens Ptyxis; for another terminal: $DOCS/desktop/README.md#the--button"
+            ok "Installed, and set in hub/.env."
+            ok "The + opens the Ptyxis terminal. To use another: $DOCS/desktop/README.md#the--button"
         else
             ok "Skipped. To add it later, run ./install.sh hub again."
         fi
@@ -796,13 +829,13 @@ Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./ins
             sleep 3
         done
         if [ -n "$status" ]; then
-            ok "http://$name.local/status answers: the board is on your network."
+            ok "The display is on your network, at http://$name.local/"
         else
             warn "http://$name.local/status does not answer from here. If the screen shows your sessions, .local"
             warn "names just do not resolve on this network; if not: $DOCS/README.md#troubleshooting"
         fi
     fi
-    ok "Later firmware goes over Wi-Fi: cd firmware && ./pio run -t ota"
+    board_name="$name"
 }
 
 # ---------------------------------------------------------------- the display and this hub
@@ -822,6 +855,7 @@ connect_display() {
     fi
     if [ "$uses" = "$hub" ]; then
         ok "$name is connected to this hub"
+        board_name="$name"
         return 0
     elif [ -n "$uses" ]; then
         confirm "$name uses the hub at $uses. Move it to this one?" n || return 0
@@ -834,6 +868,7 @@ connect_display() {
         warn "If it has another hub's key, change it on its page, $url/"
         return 1
     fi
+    board_name="$name"
     sleep 3  # it answers, then restarts
     while ! fetch "$url/settings" "$key" >/dev/null; do
         tries=$((tries + 1))
@@ -854,6 +889,7 @@ PIO="$FW/pio"
 
 do_hub=0
 do_firmware=0
+board_name=""  # the display's, once one is set up
 case "$part" in
     hub) do_hub=1 ;;
     firmware) do_firmware=1 ;;
@@ -893,5 +929,4 @@ if [ "$part" = all ] && [ "$do_hub" = 1 ]; then
 fi
 if [ "$do_firmware" = 1 ]; then install_firmware; fi
 
-step "Done"
-ok "Taps, the + button and status LEDs: $DOCS/README.md#optional-extras"
+finish

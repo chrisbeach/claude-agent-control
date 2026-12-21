@@ -119,7 +119,8 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 
 ## Optional extras
 
-Set in `hub/.env`; see [hub/README.md](hub/README.md).
+None of these is needed. On GNOME, `install.sh` offers to set up the first two. The settings
+go in `hub/.env`; see [hub/README.md](hub/README.md).
 
 - **Tap raises the window**: `AGENT_CONTROL_FOCUS_COMMAND`. On GNOME,
   `install.sh` offers [one](desktop/README.md) that also marks the window:

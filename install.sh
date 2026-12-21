@@ -27,7 +27,8 @@ OS="$(uname -s)"
 THIS="$(uname -n)"
 THIS="${THIS%%.*}"   # this machine's name as the hub knows it
 KEY_FILE_DEFAULT="$HOME/.config/agent-control/device_key"
-BOARD_USB_ID="303A:1001"   # the ESP32-S3's own USB JTAG/serial device
+BOARD_USB_ID="303A:1001"   # the ESP32-S3's own USB JTAG/serial device, on the board's socket marked USB
+BOARD_UART_ID="1A86:55D3"  # the CH343 serial adapter on its other socket, marked UART1
 PIO_CORE_VERSION=6.2.0.post1   # the PlatformIO core (pioarduino's) this is tested with; firmware/platformio.ini's platform needs 6.2 or later
 PIO_PYTHONS='>=3.10,<3.15'      # the Pythons that the platform's own packages come ready-built for
 PIO_HOME="${AGENT_CONTROL_PLATFORMIO:-$HOME/.local/share/agent-control/platformio}"   # as in firmware/pio
@@ -65,7 +66,7 @@ ask() {
     local var="$1" question="$2" default="${3:-}" secret="${4:-}" answer=""
     [ -z "${!var:-}" ] || return 0
     if [ "$INTERACTIVE" = 1 ]; then
-        while [ -z "$answer" ]; do
+        while true; do
             if [ -n "$secret" ]; then
                 read -r -s -p "  $question: " answer
                 echo
@@ -73,12 +74,27 @@ ask() {
                 read -r -p "  $question${default:+ [$default]}: " answer
             fi
             answer="${answer:-$default}"
+            [ -z "$answer" ] || break
+            warn "This one is needed (Ctrl-C stops)."
         done
     else
         answer="$default"
         [ -n "$answer" ] || die "Nobody to ask for \"$question\": set $var in the environment, or run this in a terminal."
     fi
     printf -v "$var" '%s' "$answer"
+}
+
+# ask_setting VAR NAME "question" [default] [secret]: ask, for the firmware's setting NAME, again until
+# the answer is one that it can be built with. An answer from the environment that is not one stops here.
+ask_setting() {
+    local var="$1" name="$2" wrong given="${!1:-}"
+    while true; do
+        ask "$var" "$3" "${4:-}" "${5:-}"
+        wrong="$(printf '%s' "${!var}" | "$PY" "$FW/tools/board_settings.py" value "$name" 2>&1)" && return 0
+        if [ -n "$given" ] || [ "$INTERACTIVE" = 0 ]; then die "$var will not do: $wrong."; fi
+        warn "That will not do: $wrong."
+        printf -v "$var" '%s' ""
+    done
 }
 
 # confirm "question" y|n: asks, with that default; --yes or no terminal takes the default.
@@ -113,6 +129,14 @@ find_python() {
 # How to get a newer Python (or $1, another package) on this kind of machine.
 package_hint() {
     local what="${1:-}"
+    if [ -z "$what" ] && command -v python3 >/dev/null 2>&1; then  # there is one, too old: "python3" would get the same again
+        if command -v dnf >/dev/null 2>&1; then what=python3.12
+        elif command -v zypper >/dev/null 2>&1; then what=python312
+        elif command -v apt-get >/dev/null 2>&1; then
+            echo "this release's own python3 is too old: upgrade it, or put a newer one on PATH, such as uv's (docs.astral.sh/uv): uv python install 3.12"
+            return
+        fi
+    fi
     if [ "$OS" = Darwin ]; then echo "brew install ${what:-python}"
     elif command -v apt-get >/dev/null 2>&1; then echo "sudo apt install ${what:-python3}"
     elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install ${what:-python3}"
@@ -177,7 +201,7 @@ lan_ip() {
         done
     elif command -v ip >/dev/null 2>&1; then
         ip="$(ip -4 -o addr show scope global 2>/dev/null \
-            | awk '$2 !~ /^(docker|br-|veth|virbr|lxc|tun|tap|wg|nordlynx|tailscale|zt)/ { sub(/\/.*/, "", $4); print $4; exit }')"
+            | awk '$2 !~ /^(docker|podman|cni|br-|veth|virbr|vboxnet|vmnet|lxc|lxdbr|incusbr|tun|tap|wg|nordlynx|tailscale|zt)/ { sub(/\/.*/, "", $4); print $4; exit }')"
     fi
     if [ -z "$ip" ]; then  # whichever address the default route leaves from; nothing is sent
         ip="$("$PY" -c "
@@ -193,9 +217,9 @@ print(s.getsockname()[0])" 2>/dev/null || true)"
 # while avahi-daemon runs. Empty when it does not.
 mdns_name() {
     if [ "$OS" = Darwin ]; then
-        scutil --get LocalHostName 2>/dev/null || hostname -s   # what Bonjour answers to, which hostname may not be
+        scutil --get LocalHostName 2>/dev/null || printf '%s' "$THIS"   # what Bonjour answers to, which uname may not say
     elif command -v systemctl >/dev/null 2>&1 && systemctl is-active -q avahi-daemon 2>/dev/null; then
-        hostname -s
+        printf '%s' "$THIS"
     fi
 }
 
@@ -267,13 +291,14 @@ hub_local_url() {
 # Waits for the hub to answer and for its probes to report, then prints a line per
 # machine. Exit 0 = every machine reports, 1 = some do not, 2 = no hub.
 hub_report() {
-    "$PY" - "$(hub_local_url)/healthz" <<'PY'
-import json, sys, time, urllib.request
+    HUB_KEY="$(local_device_key)" "$PY" - "$(hub_local_url)/healthz" <<'PY'
+import json, os, sys, time, urllib.request
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+request = urllib.request.Request(sys.argv[1], headers={"Authorization": "Bearer " + os.environ["HUB_KEY"]})  # with PROTECT_STATUS=1 it is asked for
 hosts, deadline = None, time.time() + 45
 while time.time() < deadline:
     try:
-        hosts = json.loads(opener.open(sys.argv[1], timeout=3).read().decode())["hosts"]
+        hosts = json.loads(opener.open(request, timeout=3).read().decode())["hosts"]
         if all(h["up"] for h in hosts.values()):
             break
     except (OSError, ValueError, KeyError):
@@ -359,6 +384,8 @@ install_hub() {
         ask AC_HOSTS "Machines" "$THIS"
         hosts="$(printf '%s' "$AC_HOSTS" | tr -d ' ')"
         case "$hosts" in *[!A-Za-z0-9._,@=-]*) die "A machine name can only have letters, digits, dots, dashes and underscores: $hosts" ;; esac
+        # this machine as LABEL=local, so that it is still known as this one when its name changes (a Mac's does, with the network)
+        hosts="$(printf '%s' ",$hosts," | sed "s/,$(printf '%s' "$THIS" | sed 's/[.]/[.]/g'),/,$THIS=local,/; s/^,//; s/,$//")"
         hub_set AGENT_CONTROL_HOSTS "$hosts"
         ok "Set AGENT_CONTROL_HOSTS=$hosts in hub/.env"
     else
@@ -375,10 +402,12 @@ install_hub() {
     done
 
     if [ -n "$others" ]; then
+        local why
         step "The hub: the other machines"
         for host in $others; do  # the probe is piped to the python3 an ssh command finds there: nothing is installed
-            if ! ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$host" true 2>/dev/null; then
-                warn "$host: \"ssh $host true\" does not work without a prompt, so the display will show it as OFF."
+            if ! why="$(ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$host" true 2>&1 >/dev/null)"; then
+                warn "$host: \"ssh $host true\" does not work without a prompt, so the display will show it as OFF:"
+                warn "  $(printf '%s\n' "$why" | tail -n 1)"
                 warn "  Set up key-based login (ssh-copy-id $host) and accept its host key once by hand."
             elif ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$host" 'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))"' 2>/dev/null; then
                 ok "$host: ssh works, and so does its python3"
@@ -405,6 +434,11 @@ PY
         then
             warn "\"claude agents --json\" does not print a JSON list here: update Claude Code (claude update), or this machine's sessions cannot be read."
         fi
+    fi
+
+    if [ "$shown_here" = 0 ] && [ -z "$(cd "$HUB" && "$vpy" -c 'from agent_control.probe import find_claude; print(find_claude() or "")' 2>/dev/null)" ]; then
+        ok "There is no claude CLI on this machine, so the rows will not say what is left for you to do:"
+        ok "it is the one here that writes those lines. Install Claude Code and log in to have them."
     fi
 
     step "The hub: what a waiting session asks"
@@ -454,7 +488,7 @@ PY
     if [ -z "$service" ]; then
         ok "No systemd user session here, so it is yours to start and keep running:"
         ok "  $HUB/run.sh"
-    elif [ -f "$service" ] || ! fetch "$(hub_local_url)/healthz" >/dev/null; then
+    elif [ -f "$service" ] || ! fetch "$(hub_local_url)/healthz" "$(local_device_key)" >/dev/null; then
         if [ "$OS" = Darwin ]; then
             if install_launch_agent "$service"; then
                 ok "Started as a LaunchAgent, which starts it again at every login (logs: $follow)"
@@ -555,13 +589,18 @@ find_board() {
         printf '%s' "$AC_UPLOAD_PORT"
         return
     fi
+    usb_ports "$BOARD_USB_ID" | head -n 1
+}
+
+# usb_ports VID:PID: the serial ports of that kind here, a line each.
+usb_ports() {
     "$PIO" device list --json-output 2>/dev/null | "$PY" -c "
 import json, sys
 try:
-    ports = [p['port'] for p in json.load(sys.stdin) if 'VID:PID=$BOARD_USB_ID' in p.get('hwid', '').upper()]
+    ports = [p['port'] for p in json.load(sys.stdin) if 'VID:PID=$1' in p.get('hwid', '').upper()]
 except ValueError:
     ports = []
-print(ports[0] if ports else '', end='')"
+print('\n'.join(ports))"
 }
 
 # Lets this user open the board's serial port: PlatformIO's udev rules, which need sudo.
@@ -587,12 +626,11 @@ write_secrets() {
     local key hub_url="" ssid_here=""
     ok "The board joins your Wi-Fi itself: a 2.4 GHz network (it has no 5 GHz radio)."
     if command -v nmcli >/dev/null 2>&1; then
-        ssid_here="$(nmcli -t -f active,ssid dev wifi 2>/dev/null | sed -n 's/^yes://p' | head -n 1)"
+        ssid_here="$(nmcli -t -e no -f active,ssid dev wifi 2>/dev/null | sed -n 's/^yes://p' | head -n 1)"
     fi
-    ask AC_WIFI_SSID "Wi-Fi network name" "$ssid_here"
-    ask AC_WIFI_PASSWORD "Wi-Fi password (not shown)" "" secret
-    check_setting "Wi-Fi name" wifi_ssid "$AC_WIFI_SSID"
-    check_setting "Wi-Fi password" wifi_password "$AC_WIFI_PASSWORD"
+    ok "WPA2 or WPA3 with a password: it does not join an open network, or one with a login page."
+    ask_setting AC_WIFI_SSID wifi_ssid "Wi-Fi network name" "$ssid_here"
+    ask_setting AC_WIFI_PASSWORD wifi_password "Wi-Fi password (not shown)" "" secret
 
     key="$(local_device_key)"
     if [ -n "$key" ]; then
@@ -612,9 +650,8 @@ write_secrets() {
     case "$AC_HUB_URL" in https://*|http://*:[0-9]*) ;; *) AC_HUB_URL="${AC_HUB_URL%/}:8767" ;; esac
     AC_HUB_URL="${AC_HUB_URL%/}"
     if [ -n "$key" ]; then AC_DEVICE_KEY="${AC_DEVICE_KEY:-$key}"; fi   # this machine's own: not asked for, nor shown
-    ask AC_DEVICE_KEY "The hub's device key"
+    ask_setting AC_DEVICE_KEY device_key "The hub's device key"
     check_setting "hub address" hub_url "$AC_HUB_URL"
-    check_setting "device key" device_key "$AC_DEVICE_KEY"
 
     local status=0
     fetch "$AC_HUB_URL/api/fleet" "$AC_DEVICE_KEY" >/dev/null || status=$?
@@ -626,10 +663,8 @@ write_secrets() {
            confirm "Carry on with that address?" y || die "Run this again when the hub answers." ;;
     esac
 
-    ask AC_HOSTNAME "The board's name on your network" agent-display
-    ask AC_TIMEZONE "Time zone for its clock: auto takes the hub's, or a POSIX TZ string" auto
-    check_setting "board's name" hostname "$AC_HOSTNAME"
-    check_setting "time zone" timezone "$AC_TIMEZONE"
+    ask_setting AC_HOSTNAME hostname "The board's name on your network" agent-display
+    ask_setting AC_TIMEZONE timezone "Time zone for its clock: auto takes the hub's, or a POSIX TZ string" auto
     if [ -z "${AC_ROTATE_180:-}" ]; then
         AC_ROTATE_180=0
         if confirm "Will your case or stand hold the board with its USB sockets at the top?" n; then AC_ROTATE_180=1; fi
@@ -686,15 +721,25 @@ says what each line is), or move it away to be asked for everything again."
     while [ -z "$port" ]; do
         if [ "$INTERACTIVE" = 0 ]; then
             die "The firmware is built, but no board is plugged in here (an Espressif USB JTAG/serial device, $BOARD_USB_ID).
-Plug it in with a USB-C data cable and run: ./install.sh firmware"
+Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./install.sh firmware"
         fi
         warn "No board found (an Espressif USB JTAG/serial device, $BOARD_USB_ID, in lsusb)."
+        if [ -n "$(usb_ports "$BOARD_UART_ID")" ]; then
+            warn "There is a USB serial adapter ($BOARD_UART_ID), which is what the board's other socket, UART1, shows as:"
+            warn "move the cable to the socket marked USB."
+        fi
         if grep -qis microsoft /proc/version; then
             warn "Under WSL, attach it to Linux first: usbipd attach --wsl --busid <its bus id>, from Windows."
         fi
-        read -r -p "  Plug it into this computer with a USB-C data cable, then press Enter (Ctrl-C to stop): " _
+        read -r -p "  Connect its socket marked USB (not UART1) to this computer with a USB-C data cable, then press Enter (Ctrl-C to stop): " _
         port="$(find_board)"
     done
+    if [ -z "${AC_UPLOAD_PORT:-}" ] && [ "$(usb_ports "$BOARD_USB_ID" | wc -l)" -gt 1 ]; then  # every ESP32-S3, C3 and C6 has this ID
+        warn "More than one ESP32 is plugged in here, and they cannot be told apart: $(usb_ports "$BOARD_USB_ID" | tr '\n' ' ')"
+        [ "$INTERACTIVE" = 1 ] || die "Unplug the others, or say which in AC_UPLOAD_PORT. Then run: ./install.sh firmware"
+        ask AC_UPLOAD_PORT "The port of the one to flash (what is on it is replaced)"
+        port="$AC_UPLOAD_PORT"
+    fi
     ok "The board is on $port"
     if [ "$OS" = Linux ] && [ ! -w "$port" ]; then allow_serial "$port"; fi
     ( cd "$FW" && "$PIO" run -t upload --upload-port "$port" ) || die "The upload failed (its messages are above)."

@@ -48,6 +48,7 @@ jobs:
       - name: On this machine's Python
         run: python3 -V && python3 -m unittest -v test_board_settings
         working-directory: firmware/tools
+      - run: .github/scripts/pull-image.sh python:3.9-slim
       - name: On Python 3.9, the oldest that install.sh firmware is likely to start from (a Mac's own)
         run: >
           docker run --rm -v "$PWD:/repo:ro" -w /repo/firmware/tools -e PYTHONDONTWRITEBYTECODE=1
@@ -63,6 +64,7 @@ jobs:
         python: ["3.8", "3.9"]
     steps:
       - uses: actions/checkout@v7
+      - run: .github/scripts/pull-image.sh "python:${{ matrix.python }}-slim"
       - name: On the oldest Python another host may run the probe with (a Mac's own is 3.9)
         run: >
           docker run --rm -v "$PWD:/repo:ro" -w /repo/hub -e PYTHONDONTWRITEBYTECODE=1 python:${{ matrix.python }}-slim
@@ -134,6 +136,7 @@ jobs:
         image: ["ubuntu:22.04", "debian:12", "fedora:latest", "archlinux:latest"]
     steps:
       - uses: actions/checkout@v7
+      - run: .github/scripts/pull-image.sh "${{ matrix.image }}"
       - run: docker run --rm -v "$PWD:/repo:ro" "${{ matrix.image }}" /repo/.github/scripts/in-container.sh
 
   hub-install-macos:

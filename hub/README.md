@@ -124,14 +124,15 @@ A session waiting at a permission prompt or a question needs the hook below for 
 
 ## The Claude Code hook
 
-Lets the display say what a session is asking, e.g. "APPROVE GIT PUSH ORIGIN MAIN". Without
-it, a session waiting at a permission prompt or a question says only PERMISSION PROMPT or
-INPUT NEEDED. Each machine needs its own. `../install.sh hub` offers to add it where it is missing, or:
+Installing a small hook in Claude Code allows the claude-agent-control display to summarise what a 
+session is asking, e.g. "APPROVE GIT PUSH ORIGIN MAIN". Without the hook, a session waiting at a 
+permission prompt or a question says only PERMISSION PROMPT or INPUT NEEDED. Each machine needs 
+its own hook. `../install.sh hub` offers to add it where it is missing, or:
 
     python3 agent_control/claude_hook.py                      # this machine
     ssh <machine> python3 - < agent_control/claude_hook.py    # another machine
 
-It adds one `PermissionRequest` entry to Claude Code's `~/.claude/settings.json` that
+This adds one `PermissionRequest` entry to Claude Code's `~/.claude/settings.json` that
 saves the pending call to `~/.cache/agent-control/asked/`, readable by you only. It
 decides nothing, and running sessions use it from their next prompt. `--remove` takes it
 out; `--check` says whether it is there and `--show` prints the settings block, changing nothing.

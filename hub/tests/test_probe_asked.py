@@ -157,6 +157,7 @@ def settings(tmp_path):
 def test_the_hook_is_added_once_beside_what_is_there_and_comes_out_again(settings):
     assert claude_hook.change(str(settings)) == "added"  # no settings file, nor its directory, yet
     assert json.loads(settings.read_text()) == claude_hook.BLOCK and not pathlib.Path(str(settings) + claude_hook.BACKUP_SUFFIX).exists()
+    assert settings.stat().st_mode & 0o777 == 0o600 and list(settings.parent.iterdir()) == [settings]
     mine = {"model": "opus", "hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "notify-send Claude"}]}],
                                        "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}, "motto": "naïve café"}
     before = json.dumps(mine, indent=4, ensure_ascii=False)
@@ -167,7 +168,8 @@ def test_the_hook_is_added_once_beside_what_is_there_and_comes_out_again(setting
     assert after["hooks"]["PermissionRequest"] == mine["hooks"]["PermissionRequest"] + [{"hooks": [claude_hook.HOOK]}]
     assert {k: v for k, v in after.items() if k != "hooks"} == {"model": "opus", "motto": "naïve café"} and after["hooks"]["Stop"] == mine["hooks"]["Stop"]
     assert list(after) == list(mine) and "naïve café" in settings.read_text() and settings.stat().st_mode & 0o777 == 0o600
-    assert pathlib.Path(str(settings) + claude_hook.BACKUP_SUFFIX).read_text() == before
+    backup = pathlib.Path(str(settings) + claude_hook.BACKUP_SUFFIX)
+    assert backup.read_text() == before and backup.stat().st_mode & 0o777 == 0o600  # no more open than the file it copies
     written = settings.read_text()
     assert claude_hook.change(str(settings)) == "already there" and settings.read_text() == written
     assert claude_hook.change(str(settings), remove=True) == "removed" and json.loads(settings.read_text()) == mine

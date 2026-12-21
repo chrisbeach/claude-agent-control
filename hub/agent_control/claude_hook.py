@@ -17,7 +17,8 @@ nothing, so the prompt appears as it always does. Sessions already running take 
 change to the settings by themselves.
 
 The settings file is $CLAUDE_CONFIG_DIR/settings.json, or ~/.claude/settings.json. The
-file as it was is kept beside it as settings.json.before-agent-control.
+file as it was is kept beside it as settings.json.before-agent-control, as private as
+the file itself.
 
 Standard library only, in one file, on Python 3.8 or later, like probe.py.
 """
@@ -89,6 +90,16 @@ def add(settings):
     return json.dumps(settings, sort_keys=True) != before
 
 
+def _write(path, text, mode):
+    """Puts `text` at `path` whole or not at all, readable only as `mode` allows from the first byte: settings
+    can hold secrets, so neither the new file nor the copy of the old one is ever more open than the old one was."""
+    part = f"{path}.{os.getpid()}.part"
+    with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(part, mode)
+    os.replace(part, path)
+
+
 def change(path, remove=False):
     """Adds the hook to the settings file at `path`, or removes it. Returns what was done, in a few words."""
     path = os.path.realpath(path)  # a settings file that is a link (kept with other dotfiles, say) stays one
@@ -105,15 +116,10 @@ def change(path, remove=False):
     if not changed:
         return "was not there" if remove else "already there"
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    mode = os.stat(path).st_mode & 0o777 if text is not None else 0o600
     if text is not None:
-        with open(path + BACKUP_SUFFIX, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    part = f"{path}.{os.getpid()}.part"
-    with open(part, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
-    if text is not None:
-        os.chmod(part, os.stat(path).st_mode & 0o777)
-    os.replace(part, path)
+        _write(path + BACKUP_SUFFIX, text, mode)
+    _write(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n", mode)
     return "removed" if remove else "added"
 
 

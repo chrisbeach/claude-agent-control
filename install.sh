@@ -441,11 +441,8 @@ PY
         ok "it is the one here that writes those lines. Install Claude Code and log in to have them."
     fi
 
-    step "The hub: what a waiting session asks"
-    ok "A session stopped at a permission prompt or a question can say on the display what it asks"
-    ok "(\"APPROVE GIT PUSH ORIGIN MAIN\"), once Claude Code on its machine has a hook that tells the hub:"
-    ok "one entry in ~/.claude/settings.json there, which hub/agent_control/claude_hook.py --show prints."
-    if confirm "Add it to Claude Code's settings on each machine shown?" y; then
+    step "The hub: Claude Code hook"
+    if confirm "Install a Claude Code hook on each machine, for better summaries of questions?" y; then
         local hook="$HUB/agent_control/claude_hook.py" said
         if [ "$shown_here" = 1 ]; then
             said="$("$PY" "$hook" 2>&1)" && ok "$THIS: $said" || warn "$THIS: $said"

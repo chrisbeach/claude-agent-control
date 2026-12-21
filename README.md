@@ -105,7 +105,7 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 | Screen | Fix |
 |---|---|
 | Black, backlight on, after USB flash | Unplug and replug. |
-| (The installer or browser finds no board) | Use the socket marked `USB`, not `UART1`, and a data cable. |
+| (The installer or browser finds no board) | Use the socket marked `USB`, not `UART1`, and a data cable. Still nothing? Hold **BOOT** while you plug it in, then let go. |
 | CHOOSE YOUR WI-FI NETWORK | Tap yours. Not listed? It must be 2.4 GHz with a WPA2 or WPA3 password; for a hidden one, [use a phone](firmware/README.md#settings-and-setup-mode). |
 | SETUP: OPEN HTTP://… | Run `./install.sh` on the hub's machine, or open that page and enter the hub's address and key. |
 | NO LINK TO THE HUB | Wrong hub address, hub not running, or port 8767 blocked. |

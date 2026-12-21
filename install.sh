@@ -735,7 +735,7 @@ says what each line is), or move it away to be asked for everything again."
     fi
 
     step "The firmware: flashing the board over USB"
-    local port name
+    local port name again=0
     port="$(find_board)"
     while [ -z "$port" ]; do
         if [ "$INTERACTIVE" = 0 ]; then
@@ -746,7 +746,10 @@ Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./ins
         if [ -n "$(usb_ports "$BOARD_UART_ID")" ]; then
             warn "There is a USB serial adapter ($BOARD_UART_ID), which is what the board's other socket, UART1, shows as:"
             warn "move the cable to the socket marked USB."
+        elif [ "$again" = 1 ]; then
+            warn "Try another cable: many only charge. Still nothing? Hold the board's BOOT button while you plug it in, then let go."
         fi
+        again=1
         if grep -qis microsoft /proc/version; then
             warn "Under WSL, attach it to Linux first: usbipd attach --wsl --busid <its bus id>, from Windows."
         fi

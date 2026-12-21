@@ -197,6 +197,18 @@ def test_settings_it_cannot_read_are_left_alone(settings, content, why):
     assert settings.read_text() == content and list(settings.parent.iterdir()) == [settings]
 
 
+def test_whether_the_hook_is_there_is_told_without_changing_anything(settings):
+    assert not claude_hook.there(str(settings)) and not settings.parent.exists()
+    assert claude_hook.change(str(settings)) == "added" and claude_hook.there(str(settings))
+    later = json.loads(settings.read_text())
+    later["hooks"]["PermissionRequest"].append({"hooks": [{"type": "command", "command": "notify-send Claude"}]})
+    settings.write_text(json.dumps(later))  # one of the person's own, added after it
+    assert claude_hook.there(str(settings)) and claude_hook.change(str(settings)) == "already there"
+    settings.write_text(json.dumps({"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": "cat > agent-control/asked"}]}]}}))
+    before = settings.read_text()
+    assert not claude_hook.there(str(settings)) and settings.read_text() == before  # an earlier version: to be replaced
+
+
 def test_a_settings_file_that_is_a_link_stays_one(settings, tmp_path):
     real = tmp_path / "dotfiles" / "claude-settings.json"
     real.parent.mkdir()
@@ -215,9 +227,11 @@ def test_the_tool_as_it_is_piped_to_another_machine(tmp_path):
         return subprocess.run([sys.executable, "-", *args], input=source, capture_output=True, text=True, env=env)
 
     assert json.loads(piped("--show").stdout) == claude_hook.BLOCK and not (tmp_path / "config").exists()
+    assert piped("--check").returncode == claude_hook.NOT_THERE and not (tmp_path / "config").exists()
     done = piped()
     assert done.returncode == 0 and done.stdout == f"Agent Control hook added: {tmp_path}/config/settings.json\n"
     assert json.loads((tmp_path / "config" / "settings.json").read_text()) == claude_hook.BLOCK
+    assert piped("--check").returncode == 0
     assert piped("--remove").stdout.startswith("Agent Control hook removed")
     (tmp_path / "config" / "settings.json").write_text("{oops")
     done = piped()

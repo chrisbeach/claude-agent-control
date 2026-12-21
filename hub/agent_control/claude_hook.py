@@ -4,6 +4,7 @@ session stopped at a permission prompt or a question can say what it is asking.
 
     python3 claude_hook.py                          add it (or bring it up to date)
     python3 claude_hook.py --remove                 take it out again
+    python3 claude_hook.py --check                  say whether it is there; change nothing (exit 3: it is not)
     python3 claude_hook.py --show                   print the settings block; change nothing
     ssh <machine> python3 - < claude_hook.py        the same on another machine
 
@@ -35,6 +36,7 @@ COMMAND = 'umask 077; d="$HOME/.cache/agent-control/asked"; mkdir -p "$d" && cat
 HOOK = {"type": "command", "command": COMMAND, "async": True}
 BLOCK = {"hooks": {EVENT: [{"hooks": [HOOK]}]}}
 BACKUP_SUFFIX = ".before-agent-control"
+NOT_THERE = 3   # --check's exit code: not 1 or 2, which are a refusal and a wrong option, nor ssh's 255
 
 
 class Refused(Exception):
@@ -84,10 +86,11 @@ def without(settings):
 
 def add(settings):
     """Puts the hook into `settings`, in place of an earlier version of it. True when that changed them."""
-    before = json.dumps(settings, sort_keys=True)
+    if [h for group in _groups(settings) for h in group.get("hooks", []) if _ours(h)] == [HOOK]:
+        return False  # wherever it stands among the person's own
     without(settings)
     _groups(settings).append({"hooks": [dict(HOOK)]})
-    return json.dumps(settings, sort_keys=True) != before
+    return True
 
 
 def _write(path, text, mode):
@@ -100,19 +103,29 @@ def _write(path, text, mode):
     os.replace(part, path)
 
 
-def change(path, remove=False):
-    """Adds the hook to the settings file at `path`, or removes it. Returns what was done, in a few words."""
-    path = os.path.realpath(path)  # a settings file that is a link (kept with other dotfiles, say) stays one
+def _read(path):
+    """The file's text, or None when there is no file; and the settings it holds."""
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
     except FileNotFoundError:
         text = None
     try:
-        settings = json.loads(text) if text and text.strip() else {}
-        changed = without(settings) if remove else add(settings)
+        return text, json.loads(text) if text and text.strip() else {}
     except ValueError as exc:
         raise Refused(f"it is not valid JSON ({exc})")
+
+
+def there(path):
+    """Whether the settings file at `path` has the hook, as this version writes it."""
+    return not add(_read(path)[1])
+
+
+def change(path, remove=False):
+    """Adds the hook to the settings file at `path`, or removes it. Returns what was done, in a few words."""
+    path = os.path.realpath(path)  # a settings file that is a link (kept with other dotfiles, say) stays one
+    text, settings = _read(path)
+    changed = without(settings) if remove else add(settings)
     if not changed:
         return "was not there" if remove else "already there"
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -126,6 +139,7 @@ def change(path, remove=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--remove", action="store_true", help="take the hook out again")
+    parser.add_argument("--check", action="store_true", help=f"say whether the hook is there (exit {NOT_THERE}: it is not) and change nothing")
     parser.add_argument("--show", action="store_true", help="print the settings block and change nothing")
     args = parser.parse_args(argv)
     if args.show:
@@ -133,6 +147,10 @@ def main(argv=None):
         return 0
     path = settings_path()
     try:
+        if args.check:
+            found = there(path)
+            print(f"Agent Control hook {'already there' if found else 'not there'}: {path}")
+            return 0 if found else NOT_THERE
         print(f"Agent Control hook {change(path, remove=args.remove)}: {path}")
     except Refused as exc:
         print(f"agent-control: {path} was left as it is: {exc}", file=sys.stderr)

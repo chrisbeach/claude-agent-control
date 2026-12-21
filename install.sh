@@ -348,6 +348,22 @@ PY
     done
 }
 
+# hook_tool MACHINE [option]: claude_hook.py there, "." being this machine; its last line, after any warning
+# of ssh's, and its exit code. It is piped to the python3 an ssh command finds, as the probe is.
+hook_tool() {
+    local machine="$1" hook="$HUB/agent_control/claude_hook.py" said status=0
+    shift
+    if [ "$machine" = . ]; then
+        said="$("$PY" "$hook" "$@" 2>&1)" || status=$?
+    else
+        said="$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$machine" python3 - "$@" < "$hook" 2>&1)" || status=$?
+    fi
+    printf '%s' "${said##*$'\n'}"
+    return "$status"
+}
+
+machine_name() { if [ "$1" = . ]; then printf '%s' "$THIS"; else printf '%s' "$1"; fi; }
+
 install_hub() {
     step "The hub: Python packages"
     local vpy="$HUB/.venv/bin/python"
@@ -442,17 +458,26 @@ PY
     fi
 
     step "The hub: Claude Code hook"
-    if confirm "Install a Claude Code hook on each machine, for better summaries of questions?" y; then
-        local hook="$HUB/agent_control/claude_hook.py" said
-        if [ "$shown_here" = 1 ]; then
-            said="$("$PY" "$hook" 2>&1)" && ok "$THIS: $said" || warn "$THIS: $said"
+    local without="" names="" said status  # the machines that have no hook yet: "." for this one, else an ssh name
+    if [ "$shown_here" = 1 ]; then others=". $others"; fi
+    for host in $others; do
+        status=0
+        said="$(hook_tool "$host" --check)" || status=$?
+        case "$status" in
+            0) ok "$(machine_name "$host"): already there" ;;
+            3) without="$without $host"; names="$names${names:+, }$(machine_name "$host")" ;;
+            *) warn "$(machine_name "$host"): could not look for it (${said:-no answer})" ;;
+        esac
+    done
+    if [ -n "$without" ]; then
+        if confirm "Install a Claude Code hook on $names, for better summaries of questions?" y; then
+            for host in $without; do
+                said="$(hook_tool "$host")" && ok "$(machine_name "$host"): installed" \
+                    || warn "$(machine_name "$host"): not installed (${said:-no answer})"
+            done
+        else
+            ok "Skipped. Later: see \"What is left to do\" in hub/README.md."
         fi
-        for host in $others; do  # piped to the python3 there, as the probe is; its word is the last line, after any warning of ssh's
-            said="$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" python3 - < "$hook" 2>&1)" && ok "$host: ${said##*$'\n'}" \
-                || warn "$host: the hook was not added (${said:-no answer}). Later: ssh $host python3 - < hub/agent_control/claude_hook.py"
-        done
-    else
-        ok "Skipped. Later, on each machine: python3 hub/agent_control/claude_hook.py (see hub/README.md)."
     fi
 
     if [ "$shown_here" = 1 ] && command -v gnome-shell >/dev/null 2>&1 && [ -z "$(hub_setting AGENT_CONTROL_FOCUS_COMMAND)" ]; then

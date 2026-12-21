@@ -357,7 +357,7 @@ install_hub() {
         || die "pip could not install the hub's packages (its message is above)."
     ok "In hub/.venv, on $("$vpy" -V 2>&1)"
 
-    step "The hub: device key and settings"
+    step "The hub: settings"
     if [ ! -f "$HUB/.env" ]; then
         cp "$HUB/.env.example" "$HUB/.env"
         ok "Wrote hub/.env from the example"
@@ -376,20 +376,19 @@ install_hub() {
     fi
 
     local hosts host others=""
+    step "The hub: machines to show"
     hosts="$(hub_setting AGENT_CONTROL_HOSTS)"
     if [ -z "$hosts" ]; then
-        ok "Which machines' Claude Code sessions should the display show? This one is $THIS; name"
-        ok "any others as you would to ssh, separated by commas, in the order you want them shown"
-        ok "(LABEL=target shows a machine under another name; a target of local is this one)."
+        ok "Their ssh names, separated by commas. This one is $THIS."
         ask AC_HOSTS "Machines" "$THIS"
         hosts="$(printf '%s' "$AC_HOSTS" | tr -d ' ')"
         case "$hosts" in *[!A-Za-z0-9._,@=-]*) die "A machine name can only have letters, digits, dots, dashes and underscores: $hosts" ;; esac
         # this machine as LABEL=local, so that it is still known as this one when its name changes (a Mac's does, with the network)
         hosts="$(printf '%s' ",$hosts," | sed "s/,$(printf '%s' "$THIS" | sed 's/[.]/[.]/g'),/,$THIS=local,/; s/^,//; s/,$//")"
         hub_set AGENT_CONTROL_HOSTS "$hosts"
-        ok "Set AGENT_CONTROL_HOSTS=$hosts in hub/.env"
+        ok "Saved in hub/.env"
     else
-        ok "Showing the machines in your hub/.env: $hosts"
+        ok "Those in your hub/.env: $hosts"
     fi
 
     local shown_here=0
@@ -403,7 +402,7 @@ install_hub() {
 
     if [ -n "$others" ]; then
         local why
-        step "The hub: the other machines"
+        step "The hub: ssh to the other machines"
         for host in $others; do  # the probe is piped to the python3 an ssh command finds there: nothing is installed
             if ! why="$(ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$host" true 2>&1 >/dev/null)"; then
                 warn "$host: \"ssh $host true\" does not work without a prompt, so the display will show it as OFF:"

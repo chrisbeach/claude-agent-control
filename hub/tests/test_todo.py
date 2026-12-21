@@ -200,3 +200,29 @@ def test_the_last_turn_is_read_from_the_sessions_transcript(tmp_path, monkeypatc
                    {"sessionId": "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff", "used": True, "status": "idle"}):
         probe.add_last_turn(unread)
         assert "reply" not in unread
+
+
+def test_a_turn_that_got_no_answer_is_asked_about_again_later_and_less_and_less_often(tmp_path, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(todo.time, "time", lambda: now[0])
+
+    async def go():
+        todos = todo.Todos("unused", tmp_path, lambda: None)
+        answers, asked = ["", "", "Approve the push"], []
+
+        async def ask(prompt):
+            asked.append(now[0])
+            answer = answers.pop(0)
+            if not answer:
+                raise RuntimeError("not logged in")
+            return answer
+        todos.ask = ask
+        for second in range(0, 400, 3):  # as often as a probe reports
+            now[0] = 1000.0 + second
+            todos.want("r1", "text")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+        return todos, asked
+    todos, asked = asyncio.run(go())
+    assert [round(t - 1000) for t in asked] == [0, 60, 180]  # a minute later, then two
+    assert todos.get("r1") == "Approve the push" and not todos.failed

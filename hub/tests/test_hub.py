@@ -410,3 +410,33 @@ def test_the_fleet_carries_the_hubs_time_zone_when_known():
         return (await client.get("/api/fleet", headers=AUTH)).json()
     assert run(scenario, timezone="GMT0BST,M3.5.0/1,M10.5.0")["tz"] == "GMT0BST,M3.5.0/1,M10.5.0"
     assert "tz" not in run(scenario, timezone="")
+
+
+def test_why_a_probe_ended_is_in_its_hosts_error(monkeypatch):
+    """ssh's own words ("Permission denied (publickey)."), which are all there is to go by for a host shown as OFF."""
+    async def go():
+        hub = Hub(settings())
+
+        async def spawn(host):  # more than a pipe holds, then the line that matters
+            return await asyncio.create_subprocess_exec(
+                "sh", "-c", "head -c 200000 /dev/zero | tr '\\0' x >&2; echo >&2; echo 'Permission denied (publickey).' >&2; exit 255",
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        hub._spawn = spawn
+        watching = asyncio.create_task(hub.watch(hub.hosts[1]))
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if hub.hosts[1].error:
+                break
+        watching.cancel()
+        return hub.health()["hosts"]["buildbox"]["error"]
+    assert asyncio.run(go()) == "probe exited (255): Permission denied (publickey)."
+
+
+def test_a_claude_that_needs_the_node_beside_it_can_be_run(tmp_path):
+    """An npm install under nvm: `claude` is a script for a node that only a login shell has on its PATH."""
+    for name, text in (("node-beside-it", "#!/bin/sh\necho '[]'\n"), ("claude", "#!/usr/bin/env node-beside-it\n")):
+        (tmp_path / name).write_text(text)
+        (tmp_path / name).chmod(0o755)
+    env = {**os.environ, "CLAUDE_BIN": str(tmp_path / "claude")}
+    out = subprocess.run([sys.executable, str(hub_module.PROBE_PATH)], capture_output=True, text=True, env=env)
+    assert json.loads(out.stdout)["error"] is None

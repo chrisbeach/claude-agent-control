@@ -89,10 +89,16 @@ def find_claude():
     return None
 
 
+def claude_env(claude):
+    """The environment to run `claude` in: this one, with claude's own directory last on PATH. One that npm installed
+    may be a script for the `node` beside it, which under nvm only a login shell has on its PATH."""
+    return {**os.environ, "PATH": os.pathsep.join(filter(None, (os.environ.get("PATH", os.defpath), os.path.dirname(claude))))}
+
+
 def list_sessions(claude):
     """The parsed `claude agents --json` array; raises on any failure."""
     done = subprocess.run([claude, "agents", "--json"], capture_output=True, text=True, timeout=CLAUDE_TIMEOUT_SECONDS,
-                          stdin=subprocess.DEVNULL)
+                          stdin=subprocess.DEVNULL, env=claude_env(claude))
     if done.returncode != 0:
         raise RuntimeError(f"claude agents --json exited {done.returncode}: {done.stderr.strip()[:200]}")
     sessions = json.loads(done.stdout)
@@ -497,9 +503,12 @@ def snapshot():
     live = {s.get("sessionId") for s in out["sessions"]}
     asked = asked_calls(live)
     for session in out["sessions"]:
-        add_transcript_facts(session)
-        add_last_turn(session, asked.get(session.get("sessionId")))
-        add_cost(session)
+        try:
+            add_transcript_facts(session)
+            add_last_turn(session, asked.get(session.get("sessionId")))
+            add_cost(session)
+        except Exception as exc:  # one transcript of a shape not seen before: its row says less, the others are whole
+            print(f"session {session.get('sessionId')}: {exc!r}", file=sys.stderr)
     for cache in (_paths, _facts, _turns, _costs):
         for sid in [k for k in cache if k not in live]:
             del cache[sid]

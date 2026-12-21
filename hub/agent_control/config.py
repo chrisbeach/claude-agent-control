@@ -72,6 +72,11 @@ class Settings:
         labels = [label for label, _ in self.hosts]
         if len(set(labels)) != len(labels):
             raise SettingsError(f"AGENT_CONTROL_HOSTS names a machine twice: {', '.join(labels)}")
+        shown = [fleet.display_text(label, fleet.HOST_CHARS) for label in labels]
+        alike = [label for label, text in zip(labels, shown) if shown.count(text) > 1]
+        if alike:  # the display filters by what it shows, so a tap on one of these would list them all
+            log.warning("AGENT_CONTROL_HOSTS: %s look the same on the display, which has room for %d characters; "
+                        "give them labels that differ sooner (LABEL=target)", " and ".join(alike), fleet.HOST_CHARS)
         if set(self.focus_commands) - set(labels):
             raise SettingsError(f"a focus command for a host not in AGENT_CONTROL_HOSTS: {', '.join(sorted(set(self.focus_commands) - set(labels)))}")
         if not (math.isfinite(self.interval) and self.interval > 0):

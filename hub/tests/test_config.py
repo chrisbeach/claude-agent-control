@@ -174,3 +174,9 @@ def test_an_empty_key_file_setting_means_the_default_file(tmp_path, monkeypatch)
     key_file.write_text("the-default\n")
     environ = {"AGENT_CONTROL_DEVICE_KEY_FILE": "", "AGENT_CONTROL_CLAUDE": ""}
     assert Settings.from_env(environ, local_name=LOCAL_NAME).device_key == "the-default"
+
+
+def test_labels_that_look_the_same_on_the_display_are_warned_about(caplog):
+    with caplog.at_level(logging.WARNING, logger="agent_control"):
+        settings(HOSTS="web-server-1,web-server-2,nas")
+    assert "web-server-1 and web-server-2 look the same" in caplog.text and "nas" not in caplog.text

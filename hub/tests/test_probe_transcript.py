@@ -144,3 +144,14 @@ def test_the_probe_as_the_hub_runs_it(tmp_path):
     assert used["used"] is True and used["title"] == "tidy the flaky tests" and used["activeAt"] == 1795017386
     assert used["replyId"] == "a1" and used["reply"].endswith("Done.") and used["cost"] == 150
     assert new["used"] is False and "title" not in new and "cost" not in new
+
+
+def test_one_transcript_of_an_unknown_shape_does_not_take_the_host_down(project, monkeypatch):
+    other = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    write(project / f"{SID}.jsonl", {"type": "user", "uuid": "u1", "message": "not an object", "lastPrompt": "odd"})
+    write(project / f"{other}.jsonl", user("Fix the login page", uuid="u2"))
+    monkeypatch.setattr(probe, "find_claude", lambda: "claude")
+    monkeypatch.setattr(probe, "list_sessions", lambda claude: [{"sessionId": s, "status": "idle", "pid": 1} for s in (SID, other)])
+    out = probe.snapshot()
+    assert out["error"] is None and len(out["sessions"]) == 2
+    assert out["sessions"][1]["title"] == "Fix the login page"

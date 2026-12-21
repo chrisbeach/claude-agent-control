@@ -6,6 +6,7 @@ the firmware's buffer sizes, sorted, counted.
 """
 import hashlib
 import json
+import os
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -16,6 +17,7 @@ NAME_CHARS = 20
 DETAIL_CHARS = 36
 TODO_CHARS = 58       # what fits beside the pill in the row's 20 px face
 HOST_CHARS = 10
+KEY_BYTES = 31         # a row key; the firmware's buffer less its terminator
 TOKENS_CHARS = 10      # "12.3M TOK"; the firmware's buffer holds 15
 USAGE_LABEL_CHARS = 5  # a ring gauge's label ("FABLE"); the firmware's buffer holds 11 and spaces the gauges to fit
 STALE_AFTER_SECONDS = 12  # a host that has not reported for this long is shown as off
@@ -35,7 +37,10 @@ TODO_PENDING = "SUMMARISING..."
 USAGE_LABELS = {"seven_day": "WEEK", "seven_day_fable": "FABLE", "five_hour": "5H"}
 
 _PUNCTUATION = {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "...",
-                " ": " ", "•": "-"}
+                " ": " ", "•": "-",
+                # letters that Unicode does not take apart into a plain one and an accent
+                "ß": "ss", "ẞ": "SS", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L",
+                "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH", "ı": "i"}
 
 
 def display_text(text, limit):
@@ -65,8 +70,13 @@ def status_of(raw, worked=False):
 
 
 def session_key(host_name, raw):
-    """A row's identity: the process where there is one (two processes can share a session id)."""
-    return f"{host_name}:{raw.get('pid') or raw.get('id') or raw.get('sessionId')}"[:31]
+    """A row's identity: the process where there is one (two processes can share a session id). One too long for the
+    firmware's buffer ends in a digest of the whole instead: cut short, two sessions of a host with a long name would
+    be the same row, and a tap on one could raise the other's window."""
+    key = f"{host_name}:{raw.get('pid') or raw.get('id') or raw.get('sessionId')}"
+    if len(key.encode()) <= KEY_BYTES:
+        return key
+    return "~" + hashlib.sha256(key.encode()).hexdigest()[:KEY_BYTES - 1]
 
 
 # A host's target that means "this machine": probed as a child process and its commands run here, without SSH.
@@ -171,8 +181,10 @@ def quiet(status, todo):
 
 
 def row_title(raw):
-    """What a session's row is headed with: its title, else its name."""
-    return display_text(raw.get("title") or "", TITLE_CHARS) or display_text(raw.get("name") or "", NAME_CHARS) or "UNTITLED"
+    """What a session's row is headed with: its title, else its name, else the directory it runs in: a title in
+    Chinese or Russian, say, leaves nothing the display's font can show."""
+    return (display_text(raw.get("title") or "", TITLE_CHARS) or display_text(raw.get("name") or "", NAME_CHARS)
+            or display_text(os.path.basename(str(raw.get("cwd") or "").rstrip("/")), TITLE_CHARS) or "UNTITLED")
 
 
 def build(hosts, tracker, usage, now, todos=None, usage_labels=USAGE_LABELS):

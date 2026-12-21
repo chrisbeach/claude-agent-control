@@ -41,6 +41,8 @@ PROBE_PATH = pathlib.Path(__file__).with_name("probe.py")
 MAX_WAIT_SECONDS = 50          # under any proxy's read timeout; the display asks for 25
 SWEEP_SECONDS = 2              # how often a host going quiet is noticed
 RESTART_MIN_SECONDS, RESTART_MAX_SECONDS = 2, 30
+PROBE_ERROR_CHARS = 200        # of the last line a probe or its ssh left on stderr, for /healthz and the log
+STDERR_WAIT_SECONDS = 2        # for that line once the probe has gone: a child of its own may hold the pipe open
 # The probe on another host: its plain python3, reading the script from stdin.
 REMOTE_COMMAND = "exec python3 -u - --interval {interval}"
 # A tap on the display raises the session's terminal window on its own desktop, by running the configured focus
@@ -109,18 +111,28 @@ class Hub:
         if host.is_local:
             return await asyncio.create_subprocess_exec(
                 sys.executable, "-u", str(PROBE_PATH), "--interval", str(self.settings.interval),
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         with PROBE_PATH.open("rb") as script:  # ssh hands the file to the far python as its program
             return await asyncio.create_subprocess_exec(
                 *self.remote.ssh(host.target, REMOTE_COMMAND.format(interval=self.settings.interval), master=True),
-                stdin=script, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                stdin=script, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+    @staticmethod
+    async def _last_words(stream):
+        """Reads what a probe (or its ssh) says on stderr to its end, so that it never blocks; the last line of it."""
+        last = b""
+        while chunk := await stream.read(4096):  # not by lines: one longer than the reader's limit would raise
+            last = (last + chunk)[-4096:]
+        lines = [line.strip() for line in last.decode(errors="replace").splitlines() if line.strip()]
+        return lines[-1][:PROBE_ERROR_CHARS] if lines else ""
 
     async def watch(self, host):
         delay = RESTART_MIN_SECONDS
         while True:
-            proc = None
+            proc = words = None
             try:
                 proc = await self._spawn(host)
+                words = asyncio.create_task(self._last_words(proc.stderr))
                 async for line in proc.stdout:
                     try:
                         report = json.loads(line)
@@ -129,12 +141,15 @@ class Hub:
                     if isinstance(report, dict):
                         self.ingest(host, report)
                         delay = RESTART_MIN_SECONDS
-                host.error = f"probe exited ({await proc.wait()})"
+                status, said = await proc.wait(), await asyncio.wait_for(words, STDERR_WAIT_SECONDS)
+                host.error = f"probe exited ({status})" + (f": {said}" if said else "")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 host.error = f"probe failed: {exc}"
             finally:
+                if words:
+                    words.cancel()
                 if proc and proc.returncode is None:
                     with contextlib.suppress(ProcessLookupError):
                         proc.kill()

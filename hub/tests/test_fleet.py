@@ -172,3 +172,17 @@ def test_a_session_carries_its_token_cost():
     rows = {r["name"]: r for r in build([host("devbox", [dict(BUSY, cost=3_456_789), dict(UNUSED)])])["sessions"]}
     assert rows["DEV-1F"]["tokens"] == "3.4M TOK" and rows["DEV-C2"]["tokens"] == ""
     assert all(len(r["tokens"]) <= fleet.TOKENS_CHARS for r in rows.values())
+
+
+def test_a_long_host_name_still_gives_every_session_its_own_row():
+    name = "somebodys-laptop-pro-16-inch-2"
+    keys = {fleet.session_key(name, {"pid": pid}) for pid in range(12340, 12350)}
+    assert len(keys) == 10 and all(len(k.encode()) <= fleet.KEY_BYTES for k in keys)
+    assert fleet.session_key("devbox", {"pid": 11}) == "devbox:11"  # a short one stays readable
+
+
+def test_a_title_the_face_cannot_draw_gives_way_to_the_name_then_the_directory():
+    assert fleet.row_title({"title": "修复登录错误", "name": "dev-1f", "cwd": "/home/alice/web-app"}) == "DEV-1F"
+    assert fleet.row_title({"title": "Исправить вход", "cwd": "/home/alice/web-app/"}) == "WEB-APP"
+    assert fleet.row_title({}) == "UNTITLED"
+    assert fleet.display_text("Größe übernehmen, Ærø, Łódź", 40) == "GROSSE UBERNEHMEN, AERO, LODZ"

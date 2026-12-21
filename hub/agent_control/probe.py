@@ -329,12 +329,16 @@ def _messages_back(entries):
         entry = by_uuid.get(entry.get(link))
 
 
-def last_turn(entries):
+def last_turn(entries, waiting=False):
     """(text, uuid of its newest message, interrupted) for the latest turn in a transcript's entries (file order):
     the prompt that started it, everything the session said since, and the tool calls of its final message (what
     a permission prompt or a question is about). `interrupted` is true when the person stopped the turn and has
-    said nothing since. None when there is no turn."""
-    said, prompt, newest, interrupted, spoke = [], None, None, False, False
+    said nothing since. None when there is no turn.
+
+    `waiting` is for a session stopped at a permission prompt or a question. Its turn is given only once the
+    transcript ends on the tool call it is waiting to make: Claude Code (2.1.353) writes that message when the
+    person has answered, not before, and a reader without it can only guess what is asked. None until then."""
+    said, prompt, newest, interrupted, spoke, asks = [], None, None, False, False, False
     for entry in _messages_back(entries):
         if entry["type"] == "user":
             if _is_interruption(entry):
@@ -352,9 +356,10 @@ def last_turn(entries):
             if b.get("type") == "text" and b.get("text", "").strip():
                 said.append(b["text"].strip())
             elif b.get("type") == "tool_use" and final:
+                asks = True
                 said.append(f"[tool call {b.get('name')}: {json.dumps(b.get('input'), ensure_ascii=False)[:TOOL_CHARS]}]")
     newest = newest or prompt
-    if newest is None:
+    if newest is None or (waiting and not interrupted and not asks):
         return None
     text = "\n\n".join(reversed(said))[-TURN_CHARS:]
     if prompt is not None:
@@ -378,8 +383,8 @@ def read_transcript(path):
 
 
 def add_last_turn(session):
-    """Adds `reply` and `replyId` to a used session that has stopped (at rest, or waiting on the person), and
-    `interrupted` when the person stopped its last turn."""
+    """Adds `reply` and `replyId` to a used session that has stopped (at rest, or waiting on the person with what
+    it is waiting on in its transcript), and `interrupted` when the person stopped its last turn."""
     if not session.get("used") or session.get("status") not in AT_REST:
         return
     sid, mark = session["sessionId"], (session.get("activeAt"), session.get("status"))
@@ -387,7 +392,7 @@ def add_last_turn(session):
     if known is None or known[0] != mark:
         path = find_transcript(sid, session.get("cwd"))
         try:
-            turn = last_turn(read_transcript(path)) if path else None
+            turn = last_turn(read_transcript(path), waiting=session["status"] == "waiting") if path else None
         except OSError:
             return
         known = _turns[sid] = (mark, turn)

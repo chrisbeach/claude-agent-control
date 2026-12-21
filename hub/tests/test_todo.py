@@ -99,6 +99,23 @@ def test_the_last_turn_is_the_prompt_what_was_said_and_the_tool_call_it_stopped_
     assert probe.last_turn([]) is None
 
 
+def test_a_waiting_session_has_no_turn_until_its_transcript_holds_what_it_waits_on():
+    """Claude Code writes the message with a pending tool call only once the person has answered."""
+    question = {"type": "tool_use", "name": "AskUserQuestion", "input": {"questions": [{"question": "Tea or coffee?"}]}}
+    first = chain(msg("user", "ask me which drink"))
+    assert probe.last_turn(first, waiting=True) is None  # stopped at a question, nothing of it written yet
+    assert probe.last_turn(first)[0] == "USER ASKED:\nask me which drink\n\nSESSION SAID:\n"  # at rest: the turn as it is
+    part_way = chain(msg("user", "deploy it"), said("Tests pass."),
+                     msg("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]),
+                     msg("user", [{"type": "tool_result", "content": "ok"}]))
+    assert probe.last_turn(part_way, waiting=True) is None  # the call it has made is not the one it is waiting on
+    asked = chain(msg("user", "ask me which drink"), said("One question."), msg("assistant", [question]))
+    text, reply_id, interrupted = probe.last_turn(asked, waiting=True)
+    assert reply_id == "e2" and not interrupted
+    assert text == ('USER ASKED:\nask me which drink\n\nSESSION SAID:\nOne question.\n\n'
+                    '[tool call AskUserQuestion: {"questions": [{"question": "Tea or coffee?"}]}]')
+
+
 def interrupt(tool_use=False):
     return msg("user", [{"type": "text", "text": "[Request interrupted by user" + (" for tool use]" if tool_use else "]")}])
 
@@ -172,6 +189,9 @@ def test_the_last_turn_is_read_from_the_sessions_transcript(tmp_path, monkeypatc
     probe.add_last_turn(session)
     assert session["replyId"] == "e1" and session["reply"].endswith("Close the game, then tell me.")
     assert "interrupted" not in session
+    session = {"sessionId": sid, "used": True, "status": "waiting", "activeAt": 1}  # what it is waiting on is not written yet
+    probe.add_last_turn(session)
+    assert "reply" not in session and "replyId" not in session
     (project / f"{sid}.jsonl").write_text("\n".join(lines[:-1] + [json.dumps({**interrupt(), "uuid": "x", "parentUuid": "e2"})]))
     session = {"sessionId": sid, "used": True, "status": "idle", "activeAt": 2}
     probe.add_last_turn(session)

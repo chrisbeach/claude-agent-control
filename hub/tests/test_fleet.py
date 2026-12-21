@@ -151,6 +151,7 @@ def test_a_stopped_session_carries_its_to_do_line():
     assert not any(r["quiet"] for r in rows.values())
     quiet = build_with_todos([host("devbox", [done, waiting])], {"r-done": "Nothing - audit done", "r-wait": "Nothing - odd"})["sessions"]
     assert {r["name"]: r["quiet"] for r in quiet} == {"DEV-71": True, "DEV-DE": False}  # a waiting session always wants something
+    assert {r["name"]: r["todo"] for r in quiet} == {"DEV-71": "NOTHING - AUDIT DONE", "DEV-DE": ""}  # so its "nothing" is not shown
     older = dict(FINISHED, pid=1, name="dev-01", activeAt=FINISHED["activeAt"] - 600, replyId="r-old")
     order = build_with_todos([host("devbox", [done, older])], {"r-done": "Nothing - audit done", "r-old": "Pick a mockup"})["sessions"]
     assert [r["name"] for r in order] == ["DEV-01", "DEV-71"]  # the one wanting something first, though older

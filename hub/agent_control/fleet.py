@@ -127,15 +127,24 @@ class Tracker:
         self._worked &= live_keys
 
 
+def asks_nothing(todo):
+    """A to-do line saying nothing is asked of the person: the line's "Nothing - <outcome>" form."""
+    return todo.startswith("NOTHING")
+
+
 def todo_line(status, raw, todos):
     """What is left for the person to do in a session that has stopped (waiting on them, or done): `todos` maps the
-    probe's `replyId` to the line, to None while it is being made; a turn it has nothing for gets no line."""
+    probe's `replyId` to the line, to None while it is being made; a turn it has nothing for gets no line. Nor does
+    a session waiting on the person whose line says nothing is asked of them: it is wrong, and the display then
+    shows what the session is waiting for instead."""
     if status not in (WAITING, DONE, FAILED) or not raw.get("replyId") or todos is None:
         return ""
     line = todos.get(raw["replyId"], "")
     if line is None:
         return TODO_PENDING
     text = display_text(line, 10 * TODO_CHARS)
+    if status == WAITING and asks_nothing(text):
+        return ""
     if len(text) <= TODO_CHARS:
         return text
     cut = text[:TODO_CHARS - 3].rsplit(" ", 1)[0] or text[:TODO_CHARS - 3]  # end on a whole word
@@ -157,9 +166,8 @@ def tokens_text(cost):
 
 
 def quiet(status, todo):
-    """A finished session whose to-do line says nothing is asked of the person (the line's "Nothing - <outcome>"
-    form): the display dims it."""
-    return status == DONE and todo.startswith("NOTHING")
+    """A finished session whose to-do line says nothing is asked of the person: the display dims it."""
+    return status == DONE and asks_nothing(todo)
 
 
 def row_title(raw):

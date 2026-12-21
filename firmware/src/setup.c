@@ -41,10 +41,18 @@ bool setup_active(void) { return s_active; }
 
 /* --- the page ------------------------------------------------------------ */
 
-/* What the form asks for, in its order. No type: a choice of ORIENTATION. */
+typedef struct {
+    const char *value, *label;
+} option_t;
+static const option_t ORIENTATION[] = {{"0", "Normal"}, {"1", "Upside down"}, {0}};
+static const option_t LEDS[] = {{"-1", "Off"}, {"6", "On"}, {0}};
+static const option_t LED_ORDER[] = {{"0", "First LED on the left"}, {"1", "First LED on the right"}, {0}};
+
+/* What the form asks for, in its order: typed in, or one of `choices`. */
 static const struct {
     setting_t which;
     const char *label, *type, *hint;
+    const option_t *choices;
 } FIELDS[] = {
     {SETTING_WIFI_SSID, "Wi-Fi network", "text", "2.4 GHz: the board has no 5 GHz radio"},
     {SETTING_WIFI_PASSWORD, "Wi-Fi password", "password", "8 to 63 characters"},
@@ -52,9 +60,10 @@ static const struct {
     {SETTING_DEVICE_KEY, "The hub's device key", "password", "what ~/.config/agent-control/device_key holds on the hub's machine"},
     {SETTING_TIMEZONE, "Time zone", "text", "auto takes the hub's; or a POSIX TZ string, such as CET-1CEST,M3.5.0,M10.5.0/3"},
     {SETTING_HOSTNAME, "This board's name on the network", "text", "letters, digits and hyphens: it is then http://name.local/"},
-    {SETTING_ROTATE_180, "Screen orientation", NULL, "choose upside down if your case holds the board with its USB sockets at the top"},
+    {SETTING_ROTATE_180, "Screen orientation", NULL, "choose upside down if your case holds the board with its USB sockets at the top", ORIENTATION},
+    {SETTING_LEDS_GPIO, "Status LEDs", NULL, "optional: three WS2812B LEDs that you have wired to the AD pin (GPIO 6) of the Sensor header", LEDS},
+    {SETTING_LEDS_REVERSED, "Status LED order", NULL, "seen from the front", LED_ORDER},
 };
-static const char *const ORIENTATION[] = {"Normal", "Upside down"}; /* rotate_180 0 and 1 */
 #define N_FIELDS (sizeof(FIELDS) / sizeof(FIELDS[0]))
 
 static const char *label_of(setting_t which) {
@@ -92,19 +101,26 @@ static const char HEAD[] =
     "border-radius:2em;background:#f6a35c;color:#000}"
     "</style></head><body><h1>AGENT CONTROL: ";
 
-/* The choice of orientation: `now` is chosen, or with "" "unchanged", which is sent as nothing. */
-static void say_orientation(page_t *p, const char *name, const char *now) {
+/* A choice: `now` is chosen, or with "" "unchanged", which is sent as nothing. A value that is not one of the
+ * choices (another GPIO for the LEDs, from secrets.ini) is offered as it is. */
+static void say_choices(page_t *p, const char *name, const option_t *choices, const char *now) {
     say(p, "<select name=");
     say(p, name);
     say(p, ">");
-    if (!now[0]) say(p, "<option value=''>unchanged</option>");
-    for (int i = 0; i < 2; i++) {
-        const char value[] = {(char)('0' + i), 0};
-        say(p, "<option value=");
-        say(p, value);
-        if (strcmp(now, value) == 0) say(p, " selected");
-        say(p, ">");
-        say(p, ORIENTATION[i]);
+    bool listed = false;
+    for (const option_t *c = choices; c->value; c++) listed |= strcmp(now, c->value) == 0;
+    if (!listed) {
+        say(p, "<option value='");
+        say_text(p, now);
+        say(p, "' selected>");
+        say_text(p, now[0] ? now : "unchanged");
+        say(p, "</option>");
+    }
+    for (const option_t *c = choices; c->value; c++) {
+        say(p, "<option value='");
+        say(p, c->value);
+        say(p, strcmp(now, c->value) == 0 ? "' selected>" : "'>");
+        say(p, c->label);
         say(p, "</option>");
     }
     say(p, "</select>");
@@ -136,8 +152,8 @@ static esp_err_t send_page(httpd_req_t *req, const char *status, const char *pro
         bool shown = !keyed && !setting_secret(FIELDS[i].which);
         say(&p, "<label>");
         say_text(&p, FIELDS[i].label);
-        if (!FIELDS[i].type) {
-            say_orientation(&p, setting_name(FIELDS[i].which), shown ? now : "");
+        if (FIELDS[i].choices) {
+            say_choices(&p, setting_name(FIELDS[i].which), FIELDS[i].choices, shown ? now : "");
         } else {
             say(&p, "<input autocapitalize=off autocomplete=off spellcheck=false name=");
             say(&p, setting_name(FIELDS[i].which));

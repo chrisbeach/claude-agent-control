@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="330" viewBox="0 0 920 330" role="img" aria-labelledby="t d">
+  <title id="t">Wiring the status LEDs</title>
+  <desc id="d">Three wires join the board's Sensor header to a strip of three WS2812B LEDs: 3V3 to the strip's 5V pad, GND to GND, and AD (GPIO 6) through a 470 ohm resistor to DIN, at the end the strip's arrows point away from.</desc>
+  <defs>
+    <style>
+      .title { font: 700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; letter-spacing: 1.5px; fill: #ffcc99; }
+      .body  { font: 400 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #e8e8e8; }
+      .dim   { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #8c8c8c; }
+      .pin   { font: 700 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; fill: #e8e8e8; }
+      .panel { fill: #0e0e0e; stroke: #2c2c2c; stroke-width: 1.5; }
+      .wire  { fill: none; stroke-width: 3.5; stroke-linecap: round; }
+    </style>
+  </defs>
+  <rect width="920" height="330" rx="22" fill="#000"/>
+
+  <!-- The board's header -->
+  <rect class="panel" x="32" y="60" width="230" height="200" rx="14"/>
+  <rect x="32" y="60" width="10" height="200" rx="5" fill="#ff9900"/>
+  <text class="title" x="58" y="92">SENSOR HEADER</text>
+  <text class="body" x="58" y="112">on the back of the board</text>
+  <rect x="214" y="126" width="48" height="112" rx="6" fill="#1b1b1b" stroke="#555" stroke-width="1.5"/>
+  <text class="pin" x="202" y="150" text-anchor="end">3V3</text>
+  <text class="pin" x="202" y="186" text-anchor="end">GND</text>
+  <text class="pin" x="202" y="222" text-anchor="end">AD (GPIO 6)</text>
+
+  <!-- Wires -->
+  <path class="wire" stroke="#ff6655" d="M238,146 H560"/>
+  <path class="wire" stroke="#9a9a9a" d="M238,182 H560"/>
+  <path class="wire" stroke="#66cc66" d="M238,218 H372 M448,218 H560"/>
+  <g fill="#e8e8e8"><circle cx="238" cy="146" r="5"/><circle cx="238" cy="182" r="5"/><circle cx="238" cy="218" r="5"/></g>
+  <rect x="372" y="207" width="76" height="22" rx="5" fill="#0e0e0e" stroke="#66cc66" stroke-width="2"/>
+  <text class="pin" x="410" y="222" text-anchor="middle">470 Ω</text>
+  <text class="dim" x="410" y="250" text-anchor="middle">recommended</text>
+
+  <!-- The strip -->
+  <text class="title" x="560" y="92">WS2812B STRIP</text>
+  <text class="body" x="560" y="112">three LEDs, cut from a 60-per-metre strip</text>
+  <rect x="560" y="126" width="328" height="112" rx="6" fill="#141414" stroke="#555" stroke-width="1.5"/>
+  <text class="pin" x="572" y="150">5V</text>
+  <text class="pin" x="572" y="186">GND</text>
+  <text class="pin" x="572" y="222">DIN</text>
+  <g stroke="#e8e8e8" stroke-width="1.5">
+    <rect x="636" y="160" width="44" height="44" rx="5" fill="#ff9900"/>
+    <rect x="726" y="160" width="44" height="44" rx="5" fill="#9999ff"/>
+    <rect x="816" y="160" width="44" height="44" rx="5" fill="#66cc66"/>
+  </g>
+  <g fill="none" stroke="#8c8c8c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M692,182 H714 M708,176 L714,182 L708,188"/>
+    <path d="M782,182 H804 M798,176 L804,182 L798,188"/>
+  </g>
+  <text class="dim" x="658" y="260" text-anchor="middle">first LED</text>
+  <text class="dim" x="793" y="260" text-anchor="middle">arrows point away from DIN</text>
+  <text class="dim" x="460" y="300" text-anchor="middle">Unplug the board before you connect anything. Match the names, not the wires' colours or the order of the pads.</text>
+</svg>

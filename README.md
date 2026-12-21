@@ -130,7 +130,7 @@ go in `hub/.env`; see [hub/README.md](hub/README.md).
 - **+ opens a session**: `AGENT_CONTROL_NEW_SESSION_HOST` and `_LAUNCHER`.
 - **[To-do lines](hub/README.md#to-do-lines)**: on by default; `AGENT_CONTROL_CLAUDE=` turns them off.
 - **[Usage gauges](hub/README.md#usage-gauges)**: on by default, for a Claude plan; `AGENT_CONTROL_USAGE_WINDOWS` picks them.
-- **Status LEDs**: [firmware/README.md](firmware/README.md#optional-status-leds).
+- **Status LEDs** above the screen, one per count: [parts, wiring and settings](firmware/README.md#optional-status-leds).
 - **Screen off with your monitors**: `POST /screen?on=0` on the board.
 
 ## Security

@@ -83,10 +83,46 @@ back.
 
 ## Optional status LEDs
 
-Three WS2812B LEDs mirror the counts (needs input pulses, working, done). Wire data to
-GPIO 6 (the Sensor header's `AD` pin) and power from its 3V3/GND, then set
-`leds_gpio = 6` (and `leds_reversed = 1` if needed). Mount them 16.5 mm apart above the
-screen to sit over their counts.
+Three LEDs above the screen, one over each count, that you can see from across the room:
+
+| LED | Lit while a session | |
+|---|---|---|
+| Left | needs input | pulses |
+| Middle | is working | steady |
+| Right | is done, with something left for you to do (not a dimmed row) | steady |
+
+**You need** three LEDs cut from a 5 V WS2812B strip (60 per metre, which spaces them to
+match the counts), a 3-pin cable for the board's Sensor header (PH2.0 or HY2.0; one may
+have come with it) and, recommended, a 470 Ω resistor.
+
+![Sensor header to strip: 3V3 to 5V, GND to GND, AD through a 470 ohm resistor to DIN](../docs/status-leds.svg)
+
+1. Unplug the board. Cut the strip on the marked line after the third LED.
+2. Solder the cable to the end the strip's arrows point *away* from (the `DIN` end):
+
+   | Sensor header | Strip |
+   |---|---|
+   | `3V3` | `5V` (or `+`) |
+   | `GND` | `GND` (or `-`) |
+   | `AD` (GPIO 6) | `DIN`, through the resistor |
+
+3. Check the names at both ends (a cable's colours can be in any order), then plug it in.
+4. Fix the LEDs above the screen, 16.5 mm apart, with the middle one over the middle count.
+5. Power the board, open `http://agent-display.local/`, set **Status LEDs** to On and
+   **Status LED order** to the side the first LED (nearest the cable) is on, and save.
+
+To test them, this shows red, green, blue from left to right until the counts next change:
+
+    curl -X POST -H "Authorization: Bearer $(cat ~/.config/agent-control/device_key)" \
+      "http://agent-display.local/leds?c=FF0000,00FF00,0000FF"
+
+- **Nothing lights:** check that the cable is at the `DIN` end, and that a session is in one
+  of those states. LEDs stay dark while the screen is off or the hub can't be reached.
+- **Colours are in the wrong order:** change **Status LED order**.
+- Don't add more LEDs: the header's 3.3 V also runs the board. WS2812B LEDs are specified for
+  a little more than 3.3 V; those tried here work on it.
+
+In `secrets.ini` the same settings are `leds_gpio = 6` and `leds_reversed`.
 
 ## Releases
 

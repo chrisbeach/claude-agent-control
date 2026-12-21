@@ -39,7 +39,7 @@ I earn from qualifying purchases.</sub>
 
 - Sessions listed by title, waiting ones first, with state, time in state and tokens
 - Tap on a session to bring it into focus on its host
-- A one-line "left for you to do" under each finished session (Claude Haiku)
+- A one-line "left for you to do" under each finished or waiting session (Claude Haiku)
 - Counts per state and per machine; optional plan-usage gauges and status LEDs
 - Backlight sleeps 30 minutes after everything is idle; a touch wakes it
 
@@ -68,7 +68,8 @@ git clone https://github.com/chrisbeach/claude-agent-control.git ~/claude-agent-
 ~/claude-agent-control/install.sh
 ```
 
-It asks which machines to show and your Wi-Fi details, sets up the hub as a service and
+It asks which machines to show and your Wi-Fi details, sets up the hub as a service,
+offers to add a [hook](hub/README.md#what-is-left-to-do) to Claude Code's settings and
 flashes the board over USB. Unplug and replug the board afterwards. It is safe to re-run;
 `./install.sh --help` lists the options (`hub` or `firmware` only, `--yes`, `--no-flash`).
 
@@ -104,6 +105,7 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 | WRONG DEVICE KEY | Give the board the hub's key on its settings page. |
 | A machine shows OFF | Check `ssh <name>` works without a prompt; see `/healthz` on the hub. |
 | WINDOW SWITCHING IS NOT SET UP | Set `AGENT_CONTROL_FOCUS_COMMAND` (see below). |
+| A waiting row says only INPUT NEEDED or PERMISSION PROMPT | Add the [hook](hub/README.md#what-is-left-to-do) on that machine: `python3 hub/agent_control/claude_hook.py`. |
 
 ## Optional extras
 

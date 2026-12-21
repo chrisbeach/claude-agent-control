@@ -395,7 +395,7 @@ finish() {
         fi
     fi
     if [ -n "$board_name" ]; then
-        ok "To change the display's Wi-Fi, name or time zone, or turn its picture upside down, open http://$board_name.local/"
+        ok "To change the display's Wi-Fi, name, time zone or screen orientation, open http://$board_name.local/"
     fi
     ok "To update Agent Control later: $DOCS/README.md#updating-and-settings"
     ok "Optional extras, such as status LEDs: $DOCS/README.md#optional-extras"

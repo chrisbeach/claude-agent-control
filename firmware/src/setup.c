@@ -41,7 +41,7 @@ bool setup_active(void) { return s_active; }
 
 /* --- the page ------------------------------------------------------------ */
 
-/* What the form asks for, in its order. No type: a choice of PICTURE. */
+/* What the form asks for, in its order. No type: a choice of ORIENTATION. */
 static const struct {
     setting_t which;
     const char *label, *type, *hint;
@@ -52,9 +52,9 @@ static const struct {
     {SETTING_DEVICE_KEY, "The hub's device key", "password", "what ~/.config/agent-control/device_key holds on the hub's machine"},
     {SETTING_TIMEZONE, "Time zone", "text", "auto takes the hub's; or a POSIX TZ string, such as CET-1CEST,M3.5.0,M10.5.0/3"},
     {SETTING_HOSTNAME, "This board's name on the network", "text", "letters, digits and hyphens: it is then http://name.local/"},
-    {SETTING_ROTATE_180, "Picture", NULL, "upside down is for a case that holds the board with its USB sockets at the top"},
+    {SETTING_ROTATE_180, "Screen orientation", NULL, "choose upside down if your case holds the board with its USB sockets at the top"},
 };
-static const char *const PICTURE[] = {"Normal", "Upside down"}; /* rotate_180 0 and 1 */
+static const char *const ORIENTATION[] = {"Normal", "Upside down"}; /* rotate_180 0 and 1 */
 #define N_FIELDS (sizeof(FIELDS) / sizeof(FIELDS[0]))
 
 static const char *label_of(setting_t which) {
@@ -88,12 +88,12 @@ static const char HEAD[] =
     "h1{color:#f6a35c;font-size:1.4em;letter-spacing:.05em}p.bad{color:#ff7b6b}p.ok{color:#8fd694}"
     "label{display:block;margin-top:1em;color:#c9a6d8}small{display:block;color:#9a9087}"
     "input,select{display:block;width:100%;box-sizing:border-box;margin:.3em 0;padding:.55em;font-size:1em;border:0;border-radius:.4em}"
-    "form{overflow:hidden}button{float:right;margin-top:1.5em;padding:.7em 2.2em;font-size:1em;border:0;"
+    "hr{margin:1.5em 0 0;border:0;border-top:1px solid #554d44}code{color:#f2e8d8}form{overflow:hidden}button{float:right;margin-top:1.5em;padding:.7em 2.2em;font-size:1em;border:0;"
     "border-radius:2em;background:#f6a35c;color:#000}"
     "</style></head><body><h1>AGENT CONTROL: ";
 
-/* The choice of picture: `now` is chosen, or with "" "unchanged", which is sent as nothing. */
-static void say_picture(page_t *p, const char *name, const char *now) {
+/* The choice of orientation: `now` is chosen, or with "" "unchanged", which is sent as nothing. */
+static void say_orientation(page_t *p, const char *name, const char *now) {
     say(p, "<select name=");
     say(p, name);
     say(p, ">");
@@ -104,7 +104,7 @@ static void say_picture(page_t *p, const char *name, const char *now) {
         say(p, value);
         if (strcmp(now, value) == 0) say(p, " selected");
         say(p, ">");
-        say(p, PICTURE[i]);
+        say(p, ORIENTATION[i]);
         say(p, "</option>");
     }
     say(p, "</select>");
@@ -137,7 +137,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *status, const char *pro
         say(&p, "<label>");
         say_text(&p, FIELDS[i].label);
         if (!FIELDS[i].type) {
-            say_picture(&p, setting_name(FIELDS[i].which), shown ? now : "");
+            say_orientation(&p, setting_name(FIELDS[i].which), shown ? now : "");
         } else {
             say(&p, "<input autocapitalize=off autocomplete=off spellcheck=false name=");
             say(&p, setting_name(FIELDS[i].which));
@@ -151,7 +151,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *status, const char *pro
             say(&p, "'>");
         }
         say(&p, "</label><small>");
-        say_text(&p, FIELDS[i].hint);
+        say_text(&p, keyed && FIELDS[i].which == SETTING_DEVICE_KEY ? "only if the hub has a new one" : FIELDS[i].hint);
         say(&p, "</small>");
     }
     wifi_network_t networks[UI_WIFI_NETWORKS];
@@ -164,8 +164,10 @@ static esp_err_t send_page(httpd_req_t *req, const char *status, const char *pro
     }
     say(&p, "</datalist>");
     if (keyed) {
-        say(&p, "<label>This board's device key, to change anything<input name=current_key type=password required "
-                "autocomplete=current-password></label><small>Left empty above: kept as it is.</small>");
+        say(&p, "<p>Anything you leave empty or unchanged above stays as it is.</p><hr>"
+                "<label>Password for this page<input name=current_key type=password required autocomplete=current-password></label>"
+                "<small>This is the device key that the display and the hub share, so that nobody else on your network can "
+                "change these settings. To see it, run this on the hub's machine:<br><code>cat ~/.config/agent-control/device_key</code></small>");
     }
     say(&p, "<button>Save</button></form></body></html>");
     if (p.err == ESP_OK) p.err = httpd_resp_send_chunk(req, NULL, 0);
@@ -207,7 +209,7 @@ static esp_err_t form_handler(httpd_req_t *req) {
         char key[AC_DEVICE_KEY_MAX + 2];
         if (form_value(body, "current_key", key, sizeof(key)) != FORM_FOUND || !device_http_key_matches(key)) {
             free(body);
-            return send_page(req, "401 Unauthorized", "That is not this board's device key: nothing was changed.");
+            return send_page(req, "401 Unauthorized", "That password is not right, so nothing was changed. It is the device key: see the bottom of this page.");
         }
     }
     char (*given)[SETTING_TEXT_MAX + 1] = malloc(N_FIELDS * sizeof(*given)); /* a byte over the longest, so a longer one is caught */

@@ -2,14 +2,15 @@
 # Sets up Agent Control: the hub on this machine, and the firmware on a Waveshare
 # board plugged into it. Run it as yourself, not with sudo.
 #
-#   ./install.sh             the hub, then the firmware
+#   ./install.sh             the hub, then the display: one already on your Wi-Fi is connected to
+#                            the hub; otherwise its firmware is built and flashed
 #   ./install.sh hub         only the hub: on the machine that is always on
 #   ./install.sh firmware    only the firmware: on the computer the board is plugged into
 #   ./install.sh --yes ...   take the default answer to every yes/no question
 #   ./install.sh --no-flash ...   build the firmware and stop there: no board needed
 #
-# It asks for what it needs (the machines to show, your Wi-Fi, the time zone) and
-# keeps what is already there: a device key, hub/.env and firmware/secrets.ini are
+# It asks for what it needs (the machines to show, the time zone; the Wi-Fi is chosen
+# on the display's own screen) and keeps what is already there: a device key, hub/.env and firmware/secrets.ini are
 # never overwritten, so it is safe to run again, for instance after a git pull.
 # An answer can be given beforehand in the environment: AC_HOSTS, AC_WIFI_SSID,
 # AC_WIFI_PASSWORD, AC_HUB_URL, AC_DEVICE_KEY, AC_HOSTNAME, AC_TIMEZONE,
@@ -619,14 +620,11 @@ and plug the board in again. Then: ./install.sh firmware"
 }
 
 write_secrets() {
-    local key hub_url="" ssid_here=""
-    ok "The board joins your Wi-Fi itself: a 2.4 GHz network (it has no 5 GHz radio)."
-    if command -v nmcli >/dev/null 2>&1; then
-        ssid_here="$(nmcli -t -e no -f active,ssid dev wifi 2>/dev/null | sed -n 's/^yes://p' | head -n 1)"
+    local key hub_url=""
+    if [ -n "${AC_WIFI_SSID:-}" ]; then  # else it is chosen on the board's screen
+        ask_setting AC_WIFI_SSID wifi_ssid "Wi-Fi network name"
+        ask_setting AC_WIFI_PASSWORD wifi_password "Wi-Fi password (not shown)" "" secret
     fi
-    ok "WPA2 or WPA3 with a password: it does not join an open network, or one with a login page."
-    ask_setting AC_WIFI_SSID wifi_ssid "Wi-Fi network name" "$ssid_here"
-    ask_setting AC_WIFI_PASSWORD wifi_password "Wi-Fi password (not shown)" "" secret
 
     key="$(local_device_key)"
     if [ -n "$key" ]; then
@@ -669,7 +667,7 @@ write_secrets() {
 
     ( umask 077
       "$PY" - "$FW/secrets.ini.example" "$FW/secrets.ini" \
-          wifi_ssid "$AC_WIFI_SSID" wifi_password "$AC_WIFI_PASSWORD" hub_url "$AC_HUB_URL" device_key "$AC_DEVICE_KEY" \
+          wifi_ssid "${AC_WIFI_SSID:-}" wifi_password "${AC_WIFI_PASSWORD:-}" hub_url "$AC_HUB_URL" device_key "$AC_DEVICE_KEY" \
           hostname "$AC_HOSTNAME" timezone "$AC_TIMEZONE" rotate_180 "$AC_ROTATE_180" <<'PY'
 import os, re, sys
 example, path = sys.argv[1:3]
@@ -743,10 +741,12 @@ Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./ins
     name="$(fw_setting hostname)"
     step "The firmware: first start"
     ok "Unplug the board and plug it back in: after a USB flash the chip can stay in its"
-    ok "download mode (backlight on, screen black). It then shows JOINING WI-FI, CONTACTING THE"
-    ok "HUB, and your sessions."
+    ok "download mode (backlight on, screen black)."
+    if [ -z "$(fw_setting wifi_ssid)" ]; then
+        ok "If it lists Wi-Fi networks, choose yours on its screen: 2.4 GHz, with a WPA2 or WPA3 password."
+    fi
     if [ "$INTERACTIVE" = 1 ]; then
-        read -r -p "  Press Enter once it has restarted: " _
+        read -r -p "  Press Enter once it shows your sessions: " _
         local tries=0 status=""
         while [ "$tries" -lt 20 ] && ! status="$(fetch "http://$name.local/status")"; do
             tries=$((tries + 1))
@@ -760,6 +760,47 @@ Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./ins
         fi
     fi
     ok "Later firmware goes over Wi-Fi: cd firmware && ./pio run -t ota"
+}
+
+# ---------------------------------------------------------------- the display and this hub
+
+# A display already on this network (flashed from the browser, say) is given this hub's address and
+# key, so that nobody has to type them. Exit 0 = there is one, and nothing to flash; 1 = there is none,
+# or it would not take them.
+connect_display() {
+    local name="${AC_HOSTNAME:-agent-display}" url key hub now="" uses="" said tries=0
+    url="http://$name.local"
+    case "$(fetch "$url/status")" in *'"project":"agent-display"'*) ;; *) return 1 ;; esac
+    step "The display"
+    key="$(local_device_key)"
+    hub="$(hub_address)"
+    if now="$(fetch "$url/settings" "$key")"; then  # it has this hub's key
+        uses="$(printf '%s' "$now" | "$PY" -c 'import json, sys; print(json.load(sys.stdin).get("hub_url", ""))')"
+    fi
+    if [ "$uses" = "$hub" ]; then
+        ok "$name is connected to this hub"
+        return 0
+    elif [ -n "$uses" ]; then
+        confirm "$name uses the hub at $uses. Move it to this one?" n || return 0
+    else
+        confirm "Found $name on your network. Connect it to this hub?" y || return 0
+    fi
+    if ! said="$(DEVICE_KEY="$key" "$PY" "$FW/tools/board_settings.py" push --host "$name.local" --restart \
+            "hub_url=$hub" "device_key=$key" 2>&1)"; then
+        warn "$said"
+        warn "If it has another hub's key, change it on its page, $url/"
+        return 1
+    fi
+    sleep 3  # it answers, then restarts
+    while ! fetch "$url/settings" "$key" >/dev/null; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 15 ]; then
+            warn "It took the settings, but has not come back yet. Its screen says what it is waiting for."
+            return 0
+        fi
+        sleep 2
+    done
+    ok "Connected: it shows your sessions in a few seconds"
 }
 
 # ---------------------------------------------------------------- main
@@ -796,12 +837,15 @@ fi
 
 if [ "$do_hub" = 1 ]; then install_hub; fi
 if [ "$part" = all ] && [ "$do_hub" = 1 ]; then
-    step "The firmware"
-    if ! confirm "Is the Waveshare board plugged into this machine (or will be), to build and flash its firmware from here?" y; then
+    if [ "$FLASH" = 1 ] && connect_display; then
         do_firmware=0
-        ok "Then, on the computer you will plug it into: clone this repository and run ./install.sh firmware"
-        ok "It will ask for the hub's address, $(hub_address), and for the device key, which is"
-        ok "what this machine has in $KEY_FILE_DEFAULT"
+    else
+        step "The firmware"
+        if ! confirm "Build it here and flash the board over USB? (downloads about 2 GB of tools)" y; then
+            do_firmware=0
+            ok "Then flash it from your browser: https://chrisbeach.github.io/claude-agent-control/flash/"
+            ok "Choose your Wi-Fi on its screen, and run this again to connect it to this hub."
+        fi
     fi
 fi
 if [ "$do_firmware" = 1 ]; then install_firmware; fi

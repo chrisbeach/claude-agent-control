@@ -494,10 +494,10 @@ PY
 
     if [ "$shown_here" = 1 ] && command -v gnome-shell >/dev/null 2>&1 && [ -z "$(hub_setting AGENT_CONTROL_FOCUS_COMMAND)" ]; then
         step "The hub: this machine's GNOME desktop"
-        ok "desktop/install.sh can make a tap on the display raise that session's window here, and"
-        ok "the + open a new session: a GNOME Shell extension and a helper, for you only, no sudo."
+        ok "Tap a session on the display to bring its window to the front here, or + to open a new"
+        ok "session. This needs a small GNOME extension, installed for you only (no sudo)."
         more desktop/README.md
-        if confirm "Install them?" n; then
+        if confirm "Install the GNOME extension?" y; then
             "$HERE/desktop/install.sh" >/dev/null || warn "desktop/install.sh failed: run it by hand to see why."
             hub_set AGENT_CONTROL_FOCUS_COMMAND
             [ -n "$(hub_setting AGENT_CONTROL_NEW_SESSION_HOST)" ] || hub_set AGENT_CONTROL_NEW_SESSION_HOST "$THIS"
@@ -505,7 +505,7 @@ PY
             ok "Installed, and set in hub/.env. Log out and back in once: gnome-shell loads an extension only at login."
             ok "The + opens Ptyxis; for another terminal: $DOCS/desktop/README.md#the--button"
         else
-            ok "Skipped. Later: desktop/install.sh, which prints the settings for hub/.env."
+            ok "Skipped. To add it later, run ./install.sh hub again."
         fi
     fi
 
@@ -700,10 +700,7 @@ write_secrets() {
     AC_TIMEZONE="${AC_TIMEZONE:-auto}"  # the hub's
     check_setting "AC_HOSTNAME setting" hostname "$AC_HOSTNAME"
     check_setting "AC_TIMEZONE setting" timezone "$AC_TIMEZONE"
-    if [ -z "${AC_ROTATE_180:-}" ]; then
-        AC_ROTATE_180=0
-        if confirm "Will your case or stand hold the board with its USB sockets at the top?" n; then AC_ROTATE_180=1; fi
-    fi
+    AC_ROTATE_180="${AC_ROTATE_180:-0}"
     check_setting "AC_ROTATE_180 setting" rotate_180 "$AC_ROTATE_180"
 
     ( umask 077

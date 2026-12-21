@@ -108,6 +108,7 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 |---|---|
 | Black, backlight on, after USB flash | Unplug and replug. |
 | (The installer or browser finds no board) | Use the socket marked `USB`, not `UART1`, and a data cable. Still nothing? Hold **BOOT** while you plug it in, then let go. |
+| Picture upside down | Set **Picture** on the board's page, `http://agent-display.local/`. |
 | CHOOSE YOUR WI-FI NETWORK | Tap yours. Not listed? It must be 2.4 GHz with a WPA2 or WPA3 password; for a hidden one, [use a phone](firmware/README.md#settings-and-setup-mode). |
 | SETUP: OPEN HTTP://… | Run `./install.sh` on the hub's machine, or open that page and enter the hub's address and key. |
 | NO LINK TO THE HUB | Wrong hub address, hub not running, or port 8767 blocked. |
@@ -121,7 +122,7 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 Set in `hub/.env`; see [hub/README.md](hub/README.md).
 
 - **Tap raises the window**: `AGENT_CONTROL_FOCUS_COMMAND`. On GNOME,
-  [`desktop/install.sh`](desktop/README.md) provides one that also marks the window:
+  `install.sh` offers [one](desktop/README.md) that also marks the window:
 
   ![Three Claude Code terminals on a GNOME desktop, each raised by a tap and outlined in its state's colour](docs/screenshots/desktop.gif)
 

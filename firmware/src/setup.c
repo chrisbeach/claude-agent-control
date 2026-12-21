@@ -41,7 +41,7 @@ bool setup_active(void) { return s_active; }
 
 /* --- the page ------------------------------------------------------------ */
 
-/* What the form asks for, in its order. */
+/* What the form asks for, in its order. No type: a choice of PICTURE. */
 static const struct {
     setting_t which;
     const char *label, *type, *hint;
@@ -52,7 +52,9 @@ static const struct {
     {SETTING_DEVICE_KEY, "The hub's device key", "password", "what ~/.config/agent-control/device_key holds on the hub's machine"},
     {SETTING_TIMEZONE, "Time zone", "text", "auto takes the hub's; or a POSIX TZ string, such as CET-1CEST,M3.5.0,M10.5.0/3"},
     {SETTING_HOSTNAME, "This board's name on the network", "text", "letters, digits and hyphens: it is then http://name.local/"},
+    {SETTING_ROTATE_180, "Picture", NULL, "upside down is for a case that holds the board with its USB sockets at the top"},
 };
+static const char *const PICTURE[] = {"Normal", "Upside down"}; /* rotate_180 0 and 1 */
 #define N_FIELDS (sizeof(FIELDS) / sizeof(FIELDS[0]))
 
 static const char *label_of(setting_t which) {
@@ -85,10 +87,28 @@ static const char HEAD[] =
     "body{font:16px system-ui,sans-serif;background:#000;color:#f2e8d8;max-width:32em;margin:auto;padding:1em}"
     "h1{color:#f6a35c;font-size:1.4em;letter-spacing:.05em}p.bad{color:#ff7b6b}p.ok{color:#8fd694}"
     "label{display:block;margin-top:1em;color:#c9a6d8}small{display:block;color:#9a9087}"
-    "input{display:block;width:100%;box-sizing:border-box;margin:.3em 0;padding:.55em;font-size:1em;border:0;border-radius:.4em}"
+    "input,select{display:block;width:100%;box-sizing:border-box;margin:.3em 0;padding:.55em;font-size:1em;border:0;border-radius:.4em}"
     "form{overflow:hidden}button{float:right;margin-top:1.5em;padding:.7em 2.2em;font-size:1em;border:0;"
     "border-radius:2em;background:#f6a35c;color:#000}"
     "</style></head><body><h1>AGENT CONTROL: ";
+
+/* The choice of picture: `now` is chosen, or with "" "unchanged", which is sent as nothing. */
+static void say_picture(page_t *p, const char *name, const char *now) {
+    say(p, "<select name=");
+    say(p, name);
+    say(p, ">");
+    if (!now[0]) say(p, "<option value=''>unchanged</option>");
+    for (int i = 0; i < 2; i++) {
+        const char value[] = {(char)('0' + i), 0};
+        say(p, "<option value=");
+        say(p, value);
+        if (strcmp(now, value) == 0) say(p, " selected");
+        say(p, ">");
+        say(p, PICTURE[i]);
+        say(p, "</option>");
+    }
+    say(p, "</select>");
+}
 
 /* The page: `problem` (a line, or NULL) at the top, then the form. */
 static esp_err_t send_page(httpd_req_t *req, const char *status, const char *problem) {
@@ -116,16 +136,21 @@ static esp_err_t send_page(httpd_req_t *req, const char *status, const char *pro
         bool shown = !keyed && !setting_secret(FIELDS[i].which);
         say(&p, "<label>");
         say_text(&p, FIELDS[i].label);
-        say(&p, "<input autocapitalize=off autocomplete=off spellcheck=false name=");
-        say(&p, setting_name(FIELDS[i].which));
-        say(&p, " type=");
-        say(&p, FIELDS[i].type);
-        if (FIELDS[i].which == SETTING_WIFI_SSID) say(&p, " list=networks");
-        say(&p, " value='");
-        say_text(&p, shown ? now : "");
-        say(&p, "' placeholder='");
-        say_text(&p, !shown && now[0] ? "unchanged" : "");
-        say(&p, "'></label><small>");
+        if (!FIELDS[i].type) {
+            say_picture(&p, setting_name(FIELDS[i].which), shown ? now : "");
+        } else {
+            say(&p, "<input autocapitalize=off autocomplete=off spellcheck=false name=");
+            say(&p, setting_name(FIELDS[i].which));
+            say(&p, " type=");
+            say(&p, FIELDS[i].type);
+            if (FIELDS[i].which == SETTING_WIFI_SSID) say(&p, " list=networks");
+            say(&p, " value='");
+            say_text(&p, shown ? now : "");
+            say(&p, "' placeholder='");
+            say_text(&p, !shown && now[0] ? "unchanged" : "");
+            say(&p, "'>");
+        }
+        say(&p, "</label><small>");
         say_text(&p, FIELDS[i].hint);
         say(&p, "</small>");
     }

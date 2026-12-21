@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "setup_rules.h"
 
 /* Joins the configured network and keeps re-joining whenever it drops, waiting 1 s after a drop
  * and twice as long after each failed attempt, up to 30 s. An empty `ssid` joins nothing (a board
@@ -24,10 +25,6 @@ int wifi_ap_clients(void); /* how many have joined it */
 /* Looks for networks in the background; wifi_networks() then gives those it heard that this board can
  * join (a WPA2 or WPA3 password: not open ones, nor a company's with user names), strongest first, up to
  * `max` of them. A scan cannot start while the station is joining: the list is then the last scan's. */
-typedef struct {
-    char name[33];
-    int8_t rssi; /* dBm */
-} wifi_network_t;
 void wifi_scan(void);
 int wifi_networks(wifi_network_t *found, int max);
 

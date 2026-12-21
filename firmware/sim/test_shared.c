@@ -341,6 +341,26 @@ static void test_settings(void) {
 
 /* ---- setup_rules.c ----------------------------------------------------------------- */
 
+static void test_networks(void) {
+    static const struct { const char *name; int8_t rssi; } HEARD[] = {
+        {"far", -80}, {"near", -40}, {"mesh", -75}, {"middle", -60}, {"mesh", -50}, {"near", -90}, {"middle too", -60}, {"", -95}};
+    wifi_network_t list[5]; /* one past the four it may use: the sanitizers and the check below see a write there */
+    memset(list, 'x', sizeof(list));
+    int n = 0;
+    for (size_t i = 0; i < sizeof(HEARD) / sizeof(HEARD[0]); i++) n = network_add(list, n, 4, HEARD[i].name, HEARD[i].rssi);
+    CHECK(n == 4);
+    CHECK_STR(list[0].name, "near"); /* at -40, not the -90 it was heard at later */
+    CHECK_STR(list[1].name, "mesh");
+    CHECK(list[1].rssi == -50);
+    CHECK_STR(list[2].name, "middle"); /* as strong as the next, and heard first */
+    CHECK_STR(list[3].name, "middle too"); /* "far" gave way */
+    CHECK(list[4].name[0] == 'x');
+    CHECK(network_add(list, n, 4, "faint", -90) == 4);
+    CHECK_STR(list[3].name, "middle too");
+    CHECK(network_add(list, n, 4, "a name that is exactly 32 bytes.", -1) == 4);
+    CHECK_STR(list[0].name, "a name that is exactly 32 bytes.");
+}
+
 static void test_form(void) {
     char out[16];
     const char *body = "wifi_ssid=My+Net%21&wifi_password=&ab=1&a=2&a=3&pct=%41%4a%6b&bad=%4&nul=%00&cut=%";
@@ -445,6 +465,7 @@ int main(int argc, char **argv) {
     test_sub_text();
     test_elapsed();
     test_settings();
+    test_networks();
     test_form();
     test_html_escape();
     test_dns_answer();

@@ -789,7 +789,7 @@ Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./ins
         ok "If it lists Wi-Fi networks, choose yours on its screen: 2.4 GHz, with a WPA2 or WPA3 password."
     fi
     if [ "$INTERACTIVE" = 1 ]; then
-        read -r -p "  Press Enter once it shows your sessions: " _
+        read -r -p "  Press Enter once the device has joined your Wi-Fi network and your Claude sessions are displayed: " _
         local tries=0 status=""
         while [ "$tries" -lt 20 ] && ! status="$(fetch "http://$name.local/status")"; do
             tries=$((tries + 1))

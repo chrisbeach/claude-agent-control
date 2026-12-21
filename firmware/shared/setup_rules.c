@@ -2,6 +2,24 @@
 
 #include <string.h>
 
+int network_add(wifi_network_t *list, int n, int max, const char *name, int8_t rssi) {
+    for (int i = 0; i < n; i++) {
+        if (strcmp(list[i].name, name) != 0) continue;
+        if (list[i].rssi >= rssi) return n;
+        memmove(&list[i], &list[i + 1], (size_t)(--n - i) * sizeof(list[0])); /* another access point of the same network, nearer */
+        break;
+    }
+    int at = n;
+    while (at > 0 && list[at - 1].rssi < rssi) at--;
+    if (at == max) return n;
+    if (n == max) n--;
+    memmove(&list[at + 1], &list[at], (size_t)(n - at) * sizeof(list[0]));
+    memset(&list[at], 0, sizeof(list[at]));
+    strncpy(list[at].name, name, sizeof(list[at].name) - 1);
+    list[at].rssi = rssi;
+    return n + 1;
+}
+
 static int hex_digit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;

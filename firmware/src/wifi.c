@@ -48,7 +48,7 @@ static bool joinable(wifi_auth_mode_t auth) {
     return auth == WIFI_AUTH_WPA2_PSK || auth == WIFI_AUTH_WPA_WPA2_PSK || auth == WIFI_AUTH_WPA3_PSK || auth == WIFI_AUTH_WPA2_WPA3_PSK;
 }
 
-/* The networks a scan heard, strongest first (the order the driver gives), each once. A scan that heard
+/* The networks a scan heard, strongest first (the driver's own order is not), each once. A scan that heard
  * nothing (or one the station made for itself) leaves the last list as it was. The lock is only ever
  * held this long, or for a copy of the list. */
 static void take_scan(void) {
@@ -57,13 +57,8 @@ static void take_scan(void) {
     int n = 0;
     while (esp_wifi_scan_get_ap_record(&record) == ESP_OK) { /* each record read is freed */
         const char *name = (const char *)record.ssid;
-        bool skip = !name[0] || !joinable(record.authmode); /* a hidden network has no name to offer */
-        for (int i = 0; i < n && !skip; i++) skip = strcmp(networks[i].name, name) == 0;
-        if (!skip && n < NETWORKS_MAX) {
-            memcpy(networks[n].name, name, sizeof(networks[n].name) - 1);
-            networks[n].name[sizeof(networks[n].name) - 1] = '\0';
-            networks[n++].rssi = record.rssi;
-        }
+        if (!name[0] || !joinable(record.authmode)) continue; /* a hidden network has no name to offer */
+        n = network_add(networks, n, NETWORKS_MAX, name, record.rssi);
     }
     if (n > 0) n_networks = n; /* with none, nothing was written over the last list */
     xSemaphoreGive(networks_lock);

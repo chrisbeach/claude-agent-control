@@ -1,11 +1,20 @@
-/* The parts of the board's setup page and its captive-portal DNS that are plain C: reading a form as a
- * browser posts it, writing text into HTML, and answering a DNS query with the board's own address.
+/* The parts of the board's setup that are plain C: the order of the Wi-Fi networks to choose from, reading
+ * a form as a browser posts it, writing text into HTML, and answering a DNS query with the board's own address.
  * The simulator's tests (../sim/test_shared.c) run them on their own. */
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+typedef struct {
+    char name[33];
+    int8_t rssi; /* dBm */
+} wifi_network_t;
+
+/* Puts a network just heard into `list` (`n` in it, room for `max`), strongest first and each name once, at the
+ * strongest it was heard; the weakest gives way when there is no more room. Returns how many are in it now. */
+int network_add(wifi_network_t *list, int n, int max, const char *name, int8_t rssi);
 
 typedef enum {
     FORM_ABSENT,  /* no such field */

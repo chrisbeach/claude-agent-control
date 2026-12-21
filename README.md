@@ -48,7 +48,7 @@ I earn from qualifying purchases.</sub>
 ![The display long-polls the hub for sessions and sends taps back; the hub runs a probe on each machine, as a child process on its own and over SSH on the others, and runs a tap's command on the session's machine (agent-control-window on a GNOME desktop)](docs/how-it-works.svg)
 
 - **[`hub/`](hub/README.md)** (Python): probes each machine every 3 s, locally or over
-  SSH (nothing installed remotely), and long-polls the results to the display.
+  SSH (nothing installed remotely but an optional hook), and long-polls the results to the display.
 - **[`firmware/`](firmware/README.md)** (ESP-IDF + LVGL): draws the screen, sends taps to
   the hub, updates over Wi-Fi.
 - **[`desktop/`](desktop/README.md)** (optional): GNOME extension that raises and marks
@@ -58,10 +58,10 @@ I earn from qualifying purchases.</sub>
 
 You need:
 
-- The board, a USB-C data cable and 2.4 GHz Wi-Fi
+- The board, a USB-C data cable and 2.4 GHz Wi-Fi with a WPA2 or WPA3 password
 - An always-on Linux or Mac for the hub (Python 3.10+), with key-based SSH to the other
-  machines
-- Claude Code on every machine shown, and `python3` 3.8+ on the others
+  machines. Windows is not supported.
+- Claude Code 2.1.162+ on every machine shown, and `python3` 3.8+ on the others
 
 ```bash
 git clone https://github.com/chrisbeach/claude-agent-control.git ~/claude-agent-control
@@ -70,7 +70,8 @@ git clone https://github.com/chrisbeach/claude-agent-control.git ~/claude-agent-
 
 It asks which machines to show and your Wi-Fi details, sets up the hub as a service,
 offers to add a [hook](hub/README.md#what-is-left-to-do) to Claude Code's settings and
-flashes the board over USB. Unplug and replug the board afterwards. It is safe to re-run;
+flashes the board over USB: use its socket marked `USB`, not `UART1`. Unplug and replug
+the board afterwards. It is safe to re-run;
 `./install.sh --help` lists the options (`hub` or `firmware` only, `--yes`, `--no-flash`).
 
 No toolchain? Use the [browser flasher](https://chrisbeach.github.io/claude-agent-control/flash/)
@@ -82,8 +83,12 @@ Manual steps: [hub](hub/README.md#install-and-run), [firmware](firmware/README.m
 ## Updating and settings
 
 ```bash
-cd ~/claude-agent-control/firmware && ./pio run -t ota   # flash over Wi-Fi
+cd ~/claude-agent-control && git pull
+./install.sh hub                       # update and restart the hub
+cd firmware && ./pio run -t ota        # flash over Wi-Fi
 ```
+
+To remove it, see [hub/README.md](hub/README.md#removing-it).
 
 A firmware that can't reach the hub within 10 minutes rolls back.
 
@@ -100,10 +105,11 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 | Screen | Fix |
 |---|---|
 | Black, backlight on, after USB flash | Unplug and replug. |
+| (The installer finds no board) | Use the socket marked `USB`, not `UART1`, and a data cable. |
 | SETUP: JOIN WI-FI AGENT-CONTROL-… | Wrong Wi-Fi details or 5 GHz only: join that network and fix them. |
 | NO LINK TO THE HUB | Wrong hub address, hub not running, or port 8767 blocked. |
 | WRONG DEVICE KEY | Give the board the hub's key on its settings page. |
-| A machine shows OFF | Check `ssh <name>` works without a prompt; see `/healthz` on the hub. |
+| A machine shows OFF | `curl http://<hub>:8767/healthz` says why, in ssh's own words. |
 | WINDOW SWITCHING IS NOT SET UP | Set `AGENT_CONTROL_FOCUS_COMMAND` (see below). |
 | A waiting row says only INPUT NEEDED or PERMISSION PROMPT | Add the [hook](hub/README.md#what-is-left-to-do) on that machine: `python3 hub/agent_control/claude_hook.py`. |
 
@@ -118,7 +124,7 @@ Set in `hub/.env`; see [hub/README.md](hub/README.md).
 
 - **+ opens a session**: `AGENT_CONTROL_NEW_SESSION_HOST` and `_LAUNCHER`.
 - **To-do lines**: on by default; `AGENT_CONTROL_CLAUDE=` turns them off.
-- **Usage gauges**: `AGENT_CONTROL_PROMETHEUS`.
+- **Usage gauges**: `AGENT_CONTROL_PROMETHEUS`; needs an exporter of your own, not included.
 - **Status LEDs**: [firmware/README.md](firmware/README.md#optional-status-leds).
 - **Screen off with your monitors**: `POST /screen?on=0` on the board.
 
@@ -128,10 +134,16 @@ Everything uses a shared device key over **plain HTTP**: keep it on a trusted ne
 The key grants access to session titles, raising windows, opening sessions and flashing
 the board. `/healthz` and `/metrics` are open unless `AGENT_CONTROL_PROTECT_STATUS=1`.
 
+The to-do lines send the end of each stopped session's last turn, from every machine shown,
+to Claude under the hub machine's login. If those machines belong to different accounts
+(work and home, say), turn them off with `AGENT_CONTROL_CLAUDE=`.
+
 The setup network has no password, and a board with no key yet accepts the first save.
 To avoid that, put the settings in `secrets.ini` before flashing.
 
 ## Licence
+
+Bugs and changes: [CONTRIBUTING.md](CONTRIBUTING.md). Vulnerabilities: [SECURITY.md](SECURITY.md).
 
 Apache License 2.0; see [LICENSE](LICENSE). The bundled Antonio font is under the
 SIL Open Font License 1.1 ([firmware/shared/fonts/OFL.txt](firmware/shared/fonts/OFL.txt)).

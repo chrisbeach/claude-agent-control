@@ -8,7 +8,7 @@ serves them to the display.
 - **`probe.py`**: one stdlib-only file (Python 3.8+) that prints the machine's sessions
   every few seconds, from `claude agents --json` plus each session's transcript.
 - **`hub.py`**: runs one probe per machine, locally or piped to `ssh <target> python3 -`
-  (nothing installed remotely). `fleet.py` shapes the result for the display;
+  (nothing installed remotely but the optional hook below). `fleet.py` shapes the result for the display;
   `config.py`, `remote.py`, `usage.py` and `metrics.py` do what they say.
 - **`claude_hook.py`**: adds the Claude Code hook that lets a waiting session's row say
   what it asks (see [What is left to do](#what-is-left-to-do)).
@@ -17,7 +17,7 @@ Each probe's SSH connection is reused (ControlMaster) for taps and "+".
 
 ## Install and run
 
-Needs Python 3.10+ here, and on every other machine `claude` plus `python3` 3.8+.
+Needs Python 3.10+ here, and on every other machine `claude` (2.1.162+) plus `python3` 3.8+.
 `claude` is found in the usual install locations (Homebrew, npm, nvm, Volta, Bun,
 `~/.local/bin`), or set `CLAUDE_BIN`.
 
@@ -39,6 +39,16 @@ in, logs to `~/Library/Logs/agent-control/hub.log`; keep the checkout out of
 
 A Mac can be a listed machine, but nothing here raises windows or opens sessions on
 macOS: set its `AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` empty.
+
+### Removing it
+
+    systemctl --user disable --now agent-control && rm ~/.config/systemd/user/agent-control.service
+    launchctl bootout gui/$(id -u)/io.github.chrisbeach.agent-control   # on a Mac, in place of the line above
+    rm -f ~/Library/LaunchAgents/io.github.chrisbeach.agent-control.plist
+    python3 agent_control/claude_hook.py --remove                       # on each machine that has the hook
+    rm -rf ~/.config/agent-control ~/.cache/agent-control ~/.local/share/agent-control
+
+Then `../desktop/install.sh --uninstall` if you installed it, and delete the checkout.
 
 Tests: `.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q`
 
@@ -107,7 +117,8 @@ desktop with a systemd user manager. On GNOME, `desktop/install.sh` provides
 
 When a session stops, the hub asks `claude -p --model haiku` (one short call per
 finished turn) to summarise what it needs from you, e.g. "APPROVE GIT PUSH ORIGIN
-MAIN". A line starting NOTHING dims the row.
+MAIN". A line starting NOTHING dims the row. The calls run under this machine's Claude
+login, whichever machine the session is on. One that fails is tried again, less and less often.
 
 A session waiting at a permission prompt or a question gets its line only with a Claude
 Code hook on its machine; without it the row says INPUT NEEDED or PERMISSION PROMPT.

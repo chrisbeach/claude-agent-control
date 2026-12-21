@@ -19,7 +19,8 @@ qualifying purchases.</sub>
 
 ## Build and flash
 
-`../install.sh firmware` installs PlatformIO, writes `secrets.ini`, builds and flashes.
+`../install.sh firmware` installs PlatformIO, writes `secrets.ini`, builds and flashes,
+through the board's socket marked `USB` (not `UART1`).
 Afterwards `./pio` runs that PlatformIO. With your own PlatformIO (core 6.2+, Python
 3.10–3.14):
 

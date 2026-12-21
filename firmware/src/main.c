@@ -274,8 +274,8 @@ static void set_screen_off(bool off) {
 
 static bool screen_is_off(void) { return screen_off; }
 
-/* setup.c's line for the screen: how to reach the settings page. */
-static void show_setup(const char *detail) { show_link(UI_LINK_SETUP, detail); }
+/* Setup mode's screen, under the list of networks setup.c puts on it. */
+static void show_setup(void) { show_link(UI_LINK_SETUP, NULL); }
 
 void app_main(void) {
     esp_err_t err = nvs_flash_init();

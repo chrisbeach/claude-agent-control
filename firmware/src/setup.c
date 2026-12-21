@@ -6,13 +6,17 @@
 
 #include "device_http.h"
 #include "esp_log.h"
+#include "esp_lvgl_port.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "settings.h"
 #include "setup_rules.h"
+#include "ui_wifi.h"
 #include "wifi.h"
 
 static const char *TAG = "setup";
@@ -20,7 +24,7 @@ static const char *TAG = "setup";
 #define MAX_FORM 3072            /* every field at its longest, each byte as %XX */
 #define SCAN_EVERY_US (15 * 1000000LL) /* a fresh list of networks for a page asked for at least this long after the last */
 #define DNS_PORT 53
-#define NETWORKS_SHOWN 16
+#define LIST_EVERY_US (10 * 1000000LL) /* the list on the screen: as often as this, while it shows */
 
 static volatile bool s_active; /* written by setup's task, read by the server's */
 static int s_dns = -1;
@@ -28,7 +32,9 @@ static uint8_t *s_dns_buf; /* a query and its answer, only while there is an acc
 #define DNS_QUERY_MAX 512
 #define DNS_ANSWER_MAX (DNS_QUERY_MAX + 16)
 static char s_ap_name[24];
-static void (*s_show)(const char *detail);
+static void (*s_show)(void);
+static httpd_handle_t s_server;
+static QueueHandle_t s_choices;
 static int64_t s_scanned_us = -SCAN_EVERY_US;
 
 bool setup_active(void) { return s_active; }
@@ -63,6 +69,7 @@ typedef struct {
 } page_t;
 
 static void say(page_t *p, const char *html) {
+    if (!html[0]) return; /* an empty chunk ends the page */
     if (p->err == ESP_OK) p->err = httpd_resp_send_chunk(p->req, html, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -122,12 +129,12 @@ static esp_err_t send_page(httpd_req_t *req, const char *status, const char *pro
         say_text(&p, FIELDS[i].hint);
         say(&p, "</small>");
     }
-    char networks[NETWORKS_SHOWN][33];
-    int n = wifi_networks(networks, NETWORKS_SHOWN);
+    wifi_network_t networks[UI_WIFI_NETWORKS];
+    int n = wifi_networks(networks, UI_WIFI_NETWORKS);
     say(&p, "<datalist id=networks>");
     for (int i = 0; i < n; i++) {
         say(&p, "<option value='");
-        say_text(&p, networks[i]);
+        say_text(&p, networks[i].name);
         say(&p, "'>");
     }
     say(&p, "</datalist>");
@@ -224,6 +231,8 @@ static void begin(void) {
     esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
     snprintf(s_ap_name, sizeof(s_ap_name), "AGENT-CONTROL-%02X%02X", mac[4], mac[5]);
     s_active = true; /* also when the access point will not start: no trying again every second */
+    s_scanned_us = esp_timer_get_time();
+    wifi_scan();
     if (wifi_ap_start(s_ap_name) != ESP_OK) return;
     s_dns_buf = malloc(DNS_QUERY_MAX + DNS_ANSWER_MAX);
     s_dns = s_dns_buf ? socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP) : -1;
@@ -233,11 +242,106 @@ static void begin(void) {
         if (s_dns >= 0) close(s_dns);
         s_dns = -1;
     }
-    s_scanned_us = esp_timer_get_time();
-    wifi_scan();
-    char detail[96];
-    snprintf(detail, sizeof(detail), "JOIN WI-FI %s, THEN OPEN %s", s_ap_name, WIFI_AP_ADDRESS);
-    s_show(detail);
+}
+
+/* The screen in setup mode: the networks to choose from, with the phone's way in under them. */
+static void open_panel(void) {
+    char note[96];
+    snprintf(note, sizeof(note), "OR FROM A PHONE: JOIN WI-FI %s, THEN OPEN %s", s_ap_name, WIFI_AP_ADDRESS);
+    s_show();
+    lvgl_port_lock(0);
+    ui_wifi_show(note);
+    lvgl_port_unlock();
+}
+
+/* A scan's networks onto the screen, and the next scan. None while a phone is on the board's own network: the
+ * radio leaves that network's channel to look at the others. */
+static void refresh_panel(void) {
+    wifi_network_t heard[UI_WIFI_NETWORKS];
+    ui_network_t shown[UI_WIFI_NETWORKS];
+    int n = wifi_networks(heard, UI_WIFI_NETWORKS);
+    for (int i = 0; i < n; i++) {
+        memcpy(shown[i].name, heard[i].name, sizeof(shown[i].name));
+        shown[i].bars = heard[i].rssi >= -55 ? 4 : heard[i].rssi >= -67 ? 3 : heard[i].rssi >= -78 ? 2 : 1;
+    }
+    lvgl_port_lock(0);
+    bool listing = ui_wifi_listing();
+    if (listing) ui_wifi_set_networks(shown, n);
+    lvgl_port_unlock();
+    if (listing && esp_timer_get_time() - s_scanned_us > LIST_EVERY_US && wifi_ap_clients() == 0) {
+        s_scanned_us = esp_timer_get_time();
+        wifi_scan();
+    }
+}
+
+/* --- a network chosen on the screen ---------------------------------------- */
+
+typedef struct {
+    char name[AC_WIFI_SSID_MAX + 1], password[AC_WIFI_PASSWORD_MAX + 1];
+} choice_t;
+_Static_assert(UI_WIFI_NAME_MAX == AC_WIFI_SSID_MAX && UI_WIFI_PASSWORD_MAX == AC_WIFI_PASSWORD_MAX &&
+               UI_WIFI_PASSWORD_MIN == AC_WIFI_PASSWORD_MIN, "the keyboard's bounds are the settings'");
+
+/* JOIN, from LVGL's task. One at a time: the keyboard takes nothing more until it is answered. */
+static void on_choice(const char *name, const char *password) {
+    choice_t choice;
+    snprintf(choice.name, sizeof(choice.name), "%s", name);
+    snprintf(choice.password, sizeof(choice.password), "%s", password);
+    xQueueSend(s_choices, &choice, 0);
+    memset(&choice, 0, sizeof(choice));
+}
+
+typedef struct {
+    const choice_t *choice;
+    bool stored;
+    SemaphoreHandle_t done;
+} store_t;
+
+/* On the HTTP server's task, the only one that writes the settings (settings.c). */
+static void store(void *arg) {
+    store_t *s = arg;
+    const char *values[SETTING_COUNT] = {[SETTING_WIFI_SSID] = s->choice->name, [SETTING_WIFI_PASSWORD] = s->choice->password};
+    uint32_t changed;
+    setting_t bad;
+    char why[96];
+    s->stored = settings_update(values, &changed, &bad, why, sizeof(why));
+    if (!s->stored) ESP_LOGW(TAG, "Wi-Fi not stored: %s", why);
+    xSemaphoreGive(s->done);
+}
+
+static bool store_choice(const choice_t *choice) {
+    store_t s = {.choice = choice, .done = xSemaphoreCreateBinary()};
+    if (!s.done) return false;
+    if (httpd_queue_work(s_server, store, &s) == ESP_OK) xSemaphoreTake(s.done, portMAX_DELAY);
+    vSemaphoreDelete(s.done);
+    return s.stored;
+}
+
+/* Joined first and stored after, so that what is stored is known to work; then a restart onto it. */
+static void take_choice(void) {
+    choice_t choice;
+    if (xQueueReceive(s_choices, &choice, 0) != pdTRUE) return;
+    static const char *const SAID[] = {
+        [WIFI_JOINED] = "JOINED. RESTARTING...",
+        [WIFI_WRONG_PASSWORD] = "WRONG PASSWORD",
+        [WIFI_NOT_FOUND] = "THAT NETWORK DID NOT ANSWER",
+        [WIFI_NOT_JOINED] = "COULD NOT JOIN: TRY AGAIN, OR RESTART THE ROUTER",
+    };
+    wifi_join_t result = wifi_join(choice.name, choice.password);
+    bool ok = result == WIFI_JOINED;
+    const char *said = SAID[result];
+    if (ok && !store_choice(&choice)) {
+        ok = false;
+        said = "JOINED, BUT IT COULD NOT BE STORED";
+    }
+    memset(&choice, 0, sizeof(choice));
+    lvgl_port_lock(0);
+    ui_wifi_set_result(ok, said);
+    lvgl_port_unlock();
+    if (ok) {
+        device_http_restart_soon();
+        vTaskDelay(portMAX_DELAY); /* setup mode stays up, saying so, until then */
+    }
 }
 
 static void end(void) {
@@ -247,6 +351,9 @@ static void end(void) {
     free(s_dns_buf);
     s_dns_buf = NULL;
     s_active = false;
+    lvgl_port_lock(0);
+    ui_wifi_hide();
+    lvgl_port_unlock();
 }
 
 /* One DNS query answered, if one comes within a second. */
@@ -275,17 +382,28 @@ static void setup_task(void *arg) {
             if (no_network) ESP_LOGI(TAG, "no Wi-Fi network set: setup mode");
             else ESP_LOGI(TAG, "not on Wi-Fi %d s after starting: setup mode", SETUP_AFTER_S);
             begin();
+            open_panel();
         } else if (s_active && connected) {
             ESP_LOGI(TAG, "on Wi-Fi: setup mode over");
             end();
+        }
+        if (s_active) {
+            take_choice();
+            refresh_panel();
         }
         if (s_dns >= 0) answer_dns();
         else vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
 
-esp_err_t setup_start(httpd_handle_t server, void (*show)(const char *detail)) {
+esp_err_t setup_start(httpd_handle_t server, void (*show)(void)) {
     s_show = show;
+    s_server = server;
+    s_choices = xQueueCreate(1, sizeof(choice_t));
+    if (!s_choices) return ESP_ERR_NO_MEM;
+    lvgl_port_lock(0);
+    ui_wifi_set_handler(on_choice);
+    lvgl_port_unlock();
     const httpd_uri_t uris[] = {
         {.uri = "/", .method = HTTP_GET, .handler = page_handler},
         {.uri = "/", .method = HTTP_POST, .handler = form_handler},
@@ -296,5 +414,5 @@ esp_err_t setup_start(httpd_handle_t server, void (*show)(const char *detail)) {
     }
     esp_err_t err = httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, not_found);
     if (err != ESP_OK) return err;
-    return xTaskCreatePinnedToCore(setup_task, "setup", 4096, NULL, 2, NULL, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+    return xTaskCreatePinnedToCore(setup_task, "setup", 6144, NULL, 2, NULL, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

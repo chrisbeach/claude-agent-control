@@ -1,12 +1,13 @@
 /* Headless renderer: draws the UI once into an RGB565 buffer and writes it raw.
- *   sim WxH <fixture.json | wifi | fetching | lost | error | setup> <none | tap:ROW | raised:ROW | refused:ROW | new | new-opened | new-refused | filter:HOST | scroll:PX> <out.raw>
+ *   sim WxH <fixture.json | wifi | fetching | lost | error | setup | hub-needed> <none | tap:ROW | raised:ROW | refused:ROW | new | new-opened | new-refused | filter:HOST | scroll:PX> <out.raw>
  * WxH is the screen's size: render.py has it (SIM_SIZE), and turns the raw frame into PNGs.
  *
  * Or plays a demo through a simulated touch screen, for the README's animations:
  *   sim WxH <fixture.json> play:STEP;STEP;... <out.raw>
  * writes a frame every FRAME_MS, one after another, and prints a line per touch:
  *   touch <first frame> <last frame> <x> <y>     (the finger is down on those frames)
- * Steps: wait:MS | tap:row:N | tap:host:NAME | tap:plus | raised | refused | opened.
+ * Steps: wait:MS | tap:row:N | tap:host:NAME | tap:plus | tap:at:X,Y | raised | refused | opened |
+ * wrong | joined (the board's answers to JOIN on the Wi-Fi keyboard, whose name and password are printed).
  * A tap presses the screen where that row, host block or "+" is drawn, so LVGL turns it into a
  * click as it would on the board; raised/refused/opened are the hub's answers. */
 #include <ctype.h>
@@ -18,6 +19,7 @@
 #include "fleet.h"
 #include "lvgl.h"
 #include "ui.h"
+#include "ui_wifi.h"
 
 #define FRAME_MS 40
 #define TAP_FRAMES 4 /* how long a finger stays down: a click to LVGL, long enough to see */
@@ -138,8 +140,24 @@ static void touch_read(lv_indev_t *indev, lv_indev_data_t *data) {
     data->state = finger_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
+static void press(int x, int y) {
+    finger.x = x;
+    finger.y = y;
+    finger_down = true;
+    int first = n_frames;
+    pump(TAP_FRAMES);
+    finger_down = false;
+    printf("touch %d %d %d %d\n", first, n_frames - 1, x, y);
+}
+
 static void tap(const char *what) {
     lv_obj_t *target = NULL;
+    int x, y;
+    if (sscanf(what, "at:%d,%d", &x, &y) == 2) {
+        press(x, y);
+        pump(1); /* lifted, before the next */
+        return;
+    }
     if (strncmp(what, "row:", 4) == 0) {
         lv_obj_t *list = session_list();
         int row = atoi(what + 4);
@@ -155,13 +173,19 @@ static void tap(const char *what) {
     }
     lv_area_t a;
     lv_obj_get_coords(target, &a);
-    finger.x = (a.x1 + a.x2) / 2;
-    finger.y = (a.y1 + a.y2) / 2;
-    finger_down = true;
-    int first = n_frames;
-    pump(TAP_FRAMES);
-    finger_down = false;
-    printf("touch %d %d %d %d\n", first, n_frames - 1, (int)finger.x, (int)finger.y);
+    press((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
+}
+
+/* Setup mode as the board opens it, among made-up networks. */
+static void sim_join(const char *name, const char *password) { printf("join [%s] [%s]\n", name, password); }
+
+static void show_setup(void) {
+    static const ui_network_t HEARD[] = {{"MyNetwork", 4}, {"MyNetwork-Guest", 4}, {"The Attic", 3},
+                                         {"Next Door 2.4GHz", 2}, {"CoffeeShop", 2}, {"Printer-Setup-7F", 1}};
+    ui_set_link(UI_LINK_SETUP, "");
+    ui_wifi_set_handler(sim_join);
+    ui_wifi_show("OR FROM A PHONE: JOIN WI-FI AGENT-CONTROL-1A2B, THEN OPEN 192.168.4.1");
+    ui_wifi_set_networks(HEARD, sizeof(HEARD) / sizeof(HEARD[0]));
 }
 
 static void play(char *steps) {
@@ -174,6 +198,8 @@ static void play(char *steps) {
         else if (strncmp(step, "tap:", 4) == 0) tap(step + 4);
         else if (strcmp(step, "raised") == 0 || strcmp(step, "refused") == 0) focus_result(step[2] == 'i');
         else if (strcmp(step, "opened") == 0) ui_set_new_result(true, NEW_OPENED);
+        else if (strcmp(step, "wrong") == 0) ui_wifi_set_result(false, "WRONG PASSWORD");
+        else if (strcmp(step, "joined") == 0) ui_wifi_set_result(true, "JOINED. RESTARTING");
         else {
             fprintf(stderr, "unknown step: %s\n", step);
             exit(1);
@@ -210,7 +236,9 @@ int main(int argc, char **argv) {
     } else if (strcmp(what, "fetching") == 0) {
         ui_set_link(UI_LINK_FETCHING, NULL);
     } else if (strcmp(what, "setup") == 0) {
-        ui_set_link(UI_LINK_SETUP, "JOIN WI-FI AGENT-CONTROL-1A2B, THEN OPEN 192.168.4.1");
+        show_setup();
+    } else if (strcmp(what, "hub-needed") == 0) {
+        ui_set_link(UI_LINK_SETUP, "OPEN HTTP://192.168.1.50/ TO GIVE IT THE HUB'S ADDRESS AND DEVICE KEY");
     } else {
         bool lost = strcmp(what, "lost") == 0, error = strcmp(what, "error") == 0;
         load_model(lost || error ? "fixtures/fleet_mixed.json" : what);

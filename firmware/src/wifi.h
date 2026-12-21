@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -18,8 +19,24 @@ bool wifi_ever_connected(void); /* since this boot */
 esp_err_t wifi_ap_start(const char *name);
 esp_err_t wifi_ap_stop(void);
 
-/* Looks for networks in the background; wifi_networks() then lists the names it heard, strongest
- * first, up to `max` of them, each in 33 bytes. A scan cannot start while the station is joining:
- * the list is then the last scan's. */
+int wifi_ap_clients(void); /* how many have joined it */
+
+/* Looks for networks in the background; wifi_networks() then gives those it heard that this board can
+ * join (a WPA2 or WPA3 password: not open ones, nor a company's with user names), strongest first, up to
+ * `max` of them. A scan cannot start while the station is joining: the list is then the last scan's. */
+typedef struct {
+    char name[33];
+    int8_t rssi; /* dBm */
+} wifi_network_t;
 void wifi_scan(void);
-int wifi_networks(char names[][33], int max);
+int wifi_networks(wifi_network_t *found, int max);
+
+/* Joins another network now, in place of the one wifi_start() was given, and stays on it. When that fails
+ * the board goes back to trying the old one. Waits for the outcome, up to JOIN_TRIES * JOIN_WAIT_MS. */
+typedef enum {
+    WIFI_JOINED,
+    WIFI_WRONG_PASSWORD,
+    WIFI_NOT_FOUND, /* not heard, or not with a WPA2 or WPA3 password */
+    WIFI_NOT_JOINED, /* anything else: no address from the router, say */
+} wifi_join_t;
+wifi_join_t wifi_join(const char *ssid, const char *password);

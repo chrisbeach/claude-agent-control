@@ -20,7 +20,11 @@ HERE = pathlib.Path(__file__).parent
 OUT = HERE / "out"
 SIZE = os.environ.get("SIM_SIZE") or "800x480"
 W, H = (int(n) for n in SIZE.split("x"))
-# scene -> (fixture or link state, action)
+# On the Wi-Fi panel (../shared/ui_wifi.c) at 800x480: the first network, then "Engage-1701" on its keyboard
+TYPE_PASSWORD = ";".join(["tap:at:300,180", "wait:300"] + [f"tap:at:{x},{y}" for x, y in (
+    (70, 386), (206, 280), (558, 386), (440, 333), (90, 333), (440, 333), (206, 280),  # SHIFT E n g a g e
+    (180, 440), (50, 226), (516, 226), (748, 226), (50, 226))] + ["wait:200"])
+# scene -> (fixture or link state, action); after "play:", its last frame
 SCENES = {
     "calm": ("fixtures/fleet_calm.json", "none"),
     "mixed": ("fixtures/fleet_mixed.json", "none"),
@@ -42,6 +46,10 @@ SCENES = {
     "lost": ("lost", "none"),
     "error": ("error", "none"),
     "setup": ("setup", "none"),
+    "setup-password": ("setup", "play:" + TYPE_PASSWORD),
+    "setup-wrong": ("setup", "play:" + TYPE_PASSWORD + ";tap:at:722,96;wait:400;wrong;wait:200"),
+    "setup-symbols": ("setup", "play:" + TYPE_PASSWORD + ";tap:at:70,440;wait:200"),
+    "hub-needed": ("hub-needed", "none"),
 }
 # demo -> (fixture, steps): see sim_main.c for the steps. A tap goes through LVGL as a press and a
 # release where the row, host block or "+" is drawn; raised/opened are the hub's answers.
@@ -71,7 +79,7 @@ def render(scene: str) -> Image.Image:
     what, action = SCENES[scene]
     raw = OUT / f"{scene}.raw"
     subprocess.run([str(HERE / "build/sim"), SIZE, what, action, str(raw)], check=True, cwd=HERE, stdout=subprocess.DEVNULL)
-    img = rgb565_to_image(raw.read_bytes())
+    img = rgb565_to_image(raw.read_bytes()[-W * H * 2:])
     raw.unlink()
     return img
 

@@ -20,7 +20,7 @@ CFLAGS = -O1 -g -std=gnu11 -Wall -Wno-unused-function -DLV_CONF_INCLUDE_SIMPLE \
          -I. -I$(LVGL_DIR) -I../shared -I$(CJSON_DIR) \
          -DSIM_TTF='"../shared/fonts/Antonio-Bold.ttf"'
 LVGL_SRC = $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
-SRC = sim_main.c ../shared/fleet.c ../shared/ui.c ../shared/ui_rules.c $(CJSON_DIR)/cJSON.c
+SRC = sim_main.c ../shared/fleet.c ../shared/ui.c ../shared/ui_wifi.c ../shared/ui_rules.c $(CJSON_DIR)/cJSON.c
 OBJ = $(patsubst %.c,build/%.o,$(notdir $(SRC))) $(patsubst $(LVGL_DIR)/%.c,build/lvgl/%.o,$(LVGL_SRC))
 HEADERS = $(wildcard ../shared/*.h) lv_conf.h
 # The tests need no LVGL; they run under the sanitizers, so an overrun fails them. The settings' bounds come

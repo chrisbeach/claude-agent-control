@@ -450,8 +450,8 @@ PY
         if [ "$shown_here" = 1 ]; then
             said="$("$PY" "$hook" 2>&1)" && ok "$THIS: $said" || warn "$THIS: $said"
         fi
-        for host in $others; do  # piped to the python3 there, as the probe is
-            said="$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" python3 - < "$hook" 2>&1)" && ok "$host: $said" \
+        for host in $others; do  # piped to the python3 there, as the probe is; its word is the last line, after any warning of ssh's
+            said="$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" python3 - < "$hook" 2>&1)" && ok "$host: ${said##*$'\n'}" \
                 || warn "$host: the hook was not added (${said:-no answer}). Later: ssh $host python3 - < hub/agent_control/claude_hook.py"
         done
     else

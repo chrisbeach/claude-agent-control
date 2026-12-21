@@ -48,6 +48,17 @@ def test_the_model_is_told_how_the_session_stopped():
     assert todo.note_for({"status": "idle"}) == ""
 
 
+def test_only_a_session_in_another_script_is_asked_for_in_english(tmp_path):
+    asked = {}
+    for name, said in [("en", "All 42 tests pass."), ("fr", "Tout est à jour, déjà poussé."), ("ru", "Все тесты проходят."), ("zh", "所有测试通过。")]:
+        (tmp_path / name).mkdir()
+        ask_once(tmp_path / name, reply=f"USER ASKED:\n{said}\n\nSESSION SAID:\n{said * 3}")
+        call = json.loads((tmp_path / name / "call.json").read_text())
+        asked[name] = todo.ENGLISH_NOTE in call["stdin"]
+        assert "English" not in " ".join(call["argv"])
+    assert asked == {"en": False, "fr": False, "ru": True, "zh": True}
+
+
 def test_a_failed_run_leaves_no_line_and_is_counted(tmp_path):
     todos = ask_once(tmp_path, answer="", status=1)
     assert todos.get("r1", "absent") == "" and todos.failures == 1

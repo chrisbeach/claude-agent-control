@@ -38,8 +38,7 @@ SYSTEM_PROMPT = (
     "what is outstanding for THEM to do now: an action, a decision, a question to answer, something to approve, "
     "run, check or test. Start with a verb (e.g. \"Approve git push to master\", \"Pick mockup A, B or C\", "
     "\"Run the migration on staging\", \"Try the new login page\"). If nothing is asked of the user, write "
-    "\"Nothing - \" and the outcome in a few words. Write it in English, whatever language the session is in: the display "
-    "has no letters but A to Z. Reply with that line only: no quotes, no markdown."
+    "\"Nothing - \" and the outcome in a few words. Reply with that line only: no quotes, no markdown."
 )
 WAITING_NOTE = ("The session is now stopped WAITING for the user: a permission prompt for its last tool call, "
                 "or a question it asked. Say what they must answer or approve.")
@@ -47,6 +46,17 @@ INTERRUPTED_NOTE = ("The user INTERRUPTED this turn before it finished (or turne
                     "and the session is now stopped waiting for their further instructions. So something IS asked of them: "
                     "never answer \"Nothing\". Say what they need to tell it, e.g. \"Say whether to rerun the migration\" "
                     "or \"Give new instructions for the login page\".")
+
+# Only for a session in another script: in the system prompt, for every session, a line on the language changed
+# haiku's judgement of what is outstanding (tried on real turns: "Approve ..." for a turn that asked nothing).
+ENGLISH_NOTE = "Write the line in English: the display has no letters but A to Z."
+OTHER_SCRIPT_SHARE = 0.2
+
+
+def in_another_script(text):
+    """Whether a good part of the text's letters are ones the display cannot draw (Cyrillic, Chinese, Greek ...)."""
+    letters = [c for c in text if c.isalpha()]
+    return sum(c > "\u024f" for c in letters) > OTHER_SCRIPT_SHARE * len(letters)
 
 
 def note_for(session):
@@ -93,7 +103,8 @@ class Todos:
         asyncio.get_running_loop().create_task(self._ask(reply_id, reply, note))
 
     async def _ask(self, reply_id, reply, note):
-        prompt = (note + "\n\n" if note else "") + "The session's last turn:\n\n" + reply
+        notes = [note, ENGLISH_NOTE if in_another_script(reply) else ""]
+        prompt = "\n\n".join([n for n in notes if n] + ["The session's last turn:", reply])
         try:
             async with self._slots:
                 line = await self.ask(prompt)

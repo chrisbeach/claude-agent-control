@@ -36,6 +36,24 @@ static esp_err_t on_event(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
+/* One request. An answer of any status is ESP_OK. ESP-IDF takes a 401 for a challenge and, with no scheme of its own
+ * to answer it by, fails with ESP_ERR_NOT_SUPPORTED, the body unread: here it is an answer like any other (a wrong
+ * device key), its body empty, and that connection is not to be used again. */
+static esp_err_t perform(esp_http_client_handle_t client, sink_t *sink, fetch_result_t *out) {
+    esp_err_t err = esp_http_client_perform(client);
+    int status = esp_http_client_get_status_code(client);
+    if (err == ESP_ERR_NOT_SUPPORTED && status == 401) err = ESP_OK;
+    if (err == ESP_OK) {
+        out->status = status;
+    } else if (sink->overflow) {
+        ESP_LOGW(TAG, "body over %u bytes", (unsigned)(sink->cap - 1));
+        err = ESP_ERR_INVALID_SIZE;
+    } else {
+        ESP_LOGW(TAG, "%s", esp_err_to_name(err));
+    }
+    return err;
+}
+
 esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, int timeout_ms, fetch_result_t *out) {
     memset(out, 0, sizeof(*out));
     char auth[AUTH_LEN];
@@ -60,15 +78,7 @@ esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, int t
     esp_http_client_set_header(client, "Accept", "application/json");
     esp_http_client_set_method(client, HTTP_METHOD_POST);
 
-    esp_err_t err = esp_http_client_perform(client);
-    if (err == ESP_OK) {
-        out->status = esp_http_client_get_status_code(client);
-    } else if (sink.overflow) {
-        ESP_LOGW(TAG, "body over %u bytes", (unsigned)max_body);
-        err = ESP_ERR_INVALID_SIZE;
-    } else {
-        ESP_LOGW(TAG, "%s: %s", url, esp_err_to_name(err));
-    }
+    esp_err_t err = perform(client, &sink, out);
     esp_http_client_cleanup(client);
 
     if (err != ESP_OK) {
@@ -82,19 +92,6 @@ esp_err_t fetch_post(const char *url, const char *bearer, size_t max_body, int t
 }
 
 /* --- persistent session ------------------------------------------------- */
-
-static esp_err_t perform(esp_http_client_handle_t client, sink_t *sink, fetch_result_t *out) {
-    esp_err_t err = esp_http_client_perform(client);
-    if (err == ESP_OK) {
-        out->status = esp_http_client_get_status_code(client);
-    } else if (sink->overflow) {
-        ESP_LOGW(TAG, "body over %u bytes", (unsigned)(sink->cap - 1));
-        err = ESP_ERR_INVALID_SIZE;
-    } else {
-        ESP_LOGW(TAG, "%s", esp_err_to_name(err));
-    }
-    return err;
-}
 
 esp_err_t fetch_session_get(fetch_session_t *session, const char *url, size_t max_body, int timeout_ms,
                             fetch_result_t *out) {
@@ -139,6 +136,7 @@ esp_err_t fetch_session_get(fetch_session_t *session, const char *url, size_t ma
         free(sink.buf);
         return err;
     }
+    if (out->status == 401) fetch_session_close(session); /* see perform() */
     sink.buf[sink.len] = '\0';
     out->body = sink.buf;
     out->length = sink.len;

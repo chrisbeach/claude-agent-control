@@ -31,6 +31,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import PlainTextResponse
 
 from . import fleet, metrics, todo
+from .cli import Cli
 from .config import Settings, SettingsError
 from .remote import Remote, refusal
 from .usage import Usage
@@ -64,10 +65,11 @@ class Hub:
         self.settings = settings
         self.hosts = [fleet.HostSnapshot(label, target) for label, target in settings.hosts]
         self.remote = Remote(settings.control_dir)
-        self.usage = Usage(settings.prometheus) if settings.prometheus else None
         self.tracker = fleet.Tracker()
-        # The to-do line of a stopped session, made with this host's `claude -p`; no binary named = no lines.
-        self.todos = todo.Todos(settings.claude, settings.todo_dir, self.publish) if settings.claude else None
+        # This host's `claude -p` writes the to-do line of a stopped session and says how much of the plan is used.
+        self.cli = Cli(settings.claude, settings.claude_dir) if settings.claude else None
+        self.todos = todo.Todos(self.cli, self.publish) if self.cli and settings.todo_lines else None
+        self.usage = Usage(self.cli) if self.cli and settings.usage_labels else None
         self.body, self.rev = None, ""
         self.changed = asyncio.Event()
         self.last_display_poll = 0.0
@@ -102,8 +104,8 @@ class Hub:
         self.publish()
 
     def own_run(self, host, session):
-        """A `claude -p` the hub itself started to write a to-do line: not something to show."""
-        return bool(self.todos) and host.is_local and self.todos.mine(session.get("pid"))
+        """A `claude -p` the hub itself started: not something to show."""
+        return bool(self.cli) and host.is_local and self.cli.mine(session.get("pid"))
 
     # ---- probes ----
 

@@ -4,7 +4,7 @@ import os
 import stat
 import sys
 
-from agent_control import probe, todo
+from agent_control import cli, probe, todo
 
 
 def fake_claude(tmp_path, answer="Approve git push to master", status=0):
@@ -24,7 +24,7 @@ sys.exit({status})
 def ask_once(tmp_path, reply_id="r1", reply="USER ASKED: push it", note="", **kw):
     async def go():
         changed = asyncio.Event()
-        todos = todo.Todos(fake_claude(tmp_path, **kw), tmp_path / "work", changed.set)
+        todos = todo.Todos(cli.Cli(fake_claude(tmp_path, **kw), tmp_path / "work"), changed.set)
         todos.want(reply_id, reply, note)
         assert todos.get(reply_id, "absent") is todo.PENDING
         await asyncio.wait_for(changed.wait(), 10)
@@ -66,10 +66,10 @@ def test_a_failed_run_leaves_no_line_and_is_counted(tmp_path):
 
 def test_its_own_runs_are_known_for_a_while_after_they_end(tmp_path):
     todos = ask_once(tmp_path)
-    (pid, ended), = todos.own_pids.items()
-    assert ended > 0 and todos.mine(pid) and not todos.mine(pid + 1)
-    todos.own_pids[pid] = ended - todo.OWN_PID_GRACE_SECONDS - 1
-    assert not todos.mine(pid)
+    (pid, ended), = todos.cli.own_pids.items()
+    assert ended > 0 and todos.cli.mine(pid) and not todos.cli.mine(pid + 1)
+    todos.cli.own_pids[pid] = ended - cli.OWN_PID_GRACE_SECONDS - 1
+    assert not todos.cli.mine(pid)
 
 
 def chain(*entries):
@@ -218,7 +218,7 @@ def test_a_turn_that_got_no_answer_is_asked_about_again_later_and_less_and_less_
     monkeypatch.setattr(todo.time, "time", lambda: now[0])
 
     async def go():
-        todos = todo.Todos("unused", tmp_path, lambda: None)
+        todos = todo.Todos(cli.Cli("unused", tmp_path), lambda: None)
         answers, asked = ["", "", "Approve the push"], []
 
         async def ask(prompt):

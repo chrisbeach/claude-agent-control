@@ -6,29 +6,17 @@ host's own `claude -p` (the Claude plan, no API key), which answers in one short
 line: "Approve git push to master", "Pick mockup A, B or C", "Nothing - straps
 rebuilt". The answer is kept per replyId, so a turn costs one call however long
 the session then sits there.
-
-A `claude -p` run is itself a live session as far as `claude agents --json` is
-concerned; the pids of these runs are kept in `own_pids` (and for a little while
-after they end, as a probe line can be a few seconds old) so the hub can leave
-them off the display.
 """
 import asyncio
-import contextlib
 import logging
-import os
-import pathlib
 import time
 from collections import OrderedDict
-
-from .probe import claude_env
 
 log = logging.getLogger("agent_control")
 
 PENDING = None           # asked, no answer yet
 KEEP_TURNS = 256         # answers remembered; a turn that has dropped out is asked again if it is still shown
 CONCURRENCY = 2
-TIMEOUT_SECONDS = 60
-OWN_PID_GRACE_SECONDS = 20
 # A turn that got no answer (claude logged out, the plan's limit reached, no network) is asked about again while it is
 # still shown: this long after the first failure, then twice as long each time.
 RETRY_FIRST_SECONDS, RETRY_LONGEST_SECONDS = 60, 3600
@@ -67,24 +55,18 @@ def note_for(session):
 
 
 class Todos:
-    def __init__(self, claude, workdir, on_change, model=MODEL):
-        self.claude = os.path.expanduser(claude)
-        self.workdir = pathlib.Path(os.path.expanduser(workdir))
+    def __init__(self, cli, on_change, model=MODEL):
+        self.cli = cli
         self.on_change = on_change
         self.model = model
         self.answers = OrderedDict()    # replyId -> line, "" (no answer yet: see self.failed) or PENDING
         self.failed = {}                # replyId -> (failures in a row, when to ask again)
-        self.own_pids = {}              # pid of a claude -p run -> when it ended (0 while it runs)
         self.calls = 0
         self.failures = 0
         self._slots = asyncio.Semaphore(CONCURRENCY)
 
     def get(self, reply_id, default=""):
         return self.answers.get(reply_id, default)
-
-    def mine(self, pid):
-        ended = self.own_pids.get(pid)
-        return ended is not None and (ended == 0 or time.time() - ended < OWN_PID_GRACE_SECONDS)
 
     def want(self, reply_id, reply, note=""):
         """Asks about a turn not yet asked about (`note`, WAITING_NOTE or INTERRUPTED_NOTE, says how it ended). Returns at once; on_change runs when the answer is in."""
@@ -123,33 +105,9 @@ class Todos:
 
     async def ask(self, prompt):
         """One claude -p run: the first line of its answer."""
-        self.workdir.mkdir(parents=True, exist_ok=True)  # an empty project: no CLAUDE.md, no memory
         self.calls += 1
-        env = {**claude_env(self.claude), "MAX_THINKING_TOKENS": "0"}
-        proc = await asyncio.create_subprocess_exec(
-            self.claude, "-p", "--model", self.model, "--no-session-persistence", "--strict-mcp-config",
-            "--tools", "", "--system-prompt", SYSTEM_PROMPT,
-            cwd=str(self.workdir), env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        self.own_pids[proc.pid] = 0
-        try:
-            out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), TIMEOUT_SECONDS)
-        except asyncio.TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            await proc.wait()
-            raise RuntimeError(f"claude -p gave no answer in {TIMEOUT_SECONDS} s")
-        finally:
-            self.own_pids[proc.pid] = time.time()
-            self._forget_old_pids()
-        if proc.returncode != 0:
-            raise RuntimeError(f"claude -p exited {proc.returncode}: {err.decode(errors='replace').strip()[:200]}")
-        lines = [l.strip().strip('"') for l in out.decode(errors="replace").splitlines() if l.strip()]
+        out = await self.cli.ask(prompt, "--model", self.model, "--tools", "", "--system-prompt", SYSTEM_PROMPT)
+        lines = [l.strip().strip('"') for l in out.splitlines() if l.strip()]
         if not lines:
             raise RuntimeError("claude -p answered nothing")
         return lines[0]
-
-    def _forget_old_pids(self):
-        now = time.time()
-        for pid in [p for p, ended in self.own_pids.items() if ended and now - ended > OWN_PID_GRACE_SECONDS]:
-            del self.own_pids[pid]

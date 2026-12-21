@@ -21,7 +21,7 @@ log = logging.getLogger("agent_control")
 
 PREFIX = "AGENT_CONTROL_"
 SETTINGS = ("HOSTS", "DEVICE_KEY", "DEVICE_KEY_FILE", "PORT", "BIND", "INTERVAL", "NEW_SESSION_HOST",
-            "NEW_SESSION_LAUNCHER", "FOCUS_COMMAND", "CLAUDE", "PROMETHEUS", "USAGE_WINDOWS", "PROTECT_STATUS",
+            "NEW_SESSION_LAUNCHER", "FOCUS_COMMAND", "CLAUDE", "USAGE_WINDOWS", "PROTECT_STATUS",
             "TIMEZONE")
 # Read by other parts of the repository (install.sh, the firmware's build), not by the hub; no warning for these.
 ELSEWHERE = ("PLATFORMIO",)
@@ -48,14 +48,14 @@ class Settings:
     device_key: str
     hosts: tuple = ()                    # (label, target) per host, in display order; target fleet.LOCAL or an ssh destination
     interval: float = 3.0                # seconds between probe reports
-    prometheus: str = ""                 # base URL; empty: no usage gauges
-    usage_labels: dict = field(default_factory=lambda: dict(fleet.USAGE_LABELS))
+    usage_labels: dict = field(default_factory=lambda: dict(fleet.USAGE_LABELS))  # empty: no usage gauges
     new_session_host: tuple = None       # (label, target) whose desktop the display's "+" opens a session on; None: no "+"
     new_session_launcher: str = ""
     focus_command: str = ""              # empty: a tap only highlights the row
     focus_commands: dict = field(default_factory=dict)  # label -> its own focus command, in place of focus_command; "": none
-    claude: str = ""                     # the CLI that writes to-do lines; empty: none
-    todo_dir: str = "~/.cache/agent-control/todo"
+    claude: str = ""                     # the CLI that writes to-do lines and reports the plan's usage; empty: neither
+    todo_lines: bool = True
+    claude_dir: str = "~/.cache/agent-control/todo"  # an empty directory to run it in
     control_dir: str = CONTROL_DIR
     protect_status: bool = False         # /healthz and /metrics need the device key too
     timezone: str = ""                   # POSIX TZ string for the display's clock; empty: not known, not sent
@@ -81,8 +81,6 @@ class Settings:
             raise SettingsError(f"a focus command for a host not in AGENT_CONTROL_HOSTS: {', '.join(sorted(set(self.focus_commands) - set(labels)))}")
         if not (math.isfinite(self.interval) and self.interval > 0):
             raise SettingsError(f"AGENT_CONTROL_INTERVAL must be a number of seconds above 0, not {self.interval}")
-        if self.prometheus and not re.match(r"\Ahttps?://\S+\Z", self.prometheus):
-            raise SettingsError(f"AGENT_CONTROL_PROMETHEUS must be an http:// or https:// URL, not {self.prometheus!r}")
         if self.new_session_host and not LAUNCHER_ID.match(self.new_session_launcher):
             raise SettingsError("AGENT_CONTROL_NEW_SESSION_LAUNCHER must be a desktop launcher's id (letters, digits, . _ -) "
                                 f"when AGENT_CONTROL_NEW_SESSION_HOST is set, not {self.new_session_launcher!r}")
@@ -117,13 +115,13 @@ class Settings:
             device_key=read_device_key(environ),
             hosts=hosts,
             interval=number(get("INTERVAL", "3"), "INTERVAL", float),
-            prometheus=get("PROMETHEUS").rstrip("/"),
             usage_labels=dict(fleet.USAGE_LABELS) if windows is None else usage_labels_from(windows),
             new_session_host=new_session_host(get("NEW_SESSION_HOST"), hosts, local_name),
             new_session_launcher=get("NEW_SESSION_LAUNCHER"),
             focus_command=get("FOCUS_COMMAND"),
             focus_commands={label: environ[name].strip() for name, label in focus_variables.items() if name in environ},
-            claude=environ[PREFIX + "CLAUDE"] if PREFIX + "CLAUDE" in environ else (find_claude() or ""),
+            claude=get("CLAUDE") or find_claude() or "",
+            todo_lines=environ.get(PREFIX + "CLAUDE") != "",  # set but empty: no to-do lines
             timezone=get("TIMEZONE") or system_tz(environ.get("TZ")),
             protect_status=switch(get("PROTECT_STATUS", "0"), "PROTECT_STATUS"),
             port=number(get("PORT", "8767"), "PORT", int),

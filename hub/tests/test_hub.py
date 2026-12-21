@@ -15,7 +15,7 @@ import dataclasses
 import httpx
 import pytest
 
-from agent_control import hub as hub_module, metrics, remote, usage
+from agent_control import hub as hub_module, metrics, remote
 from agent_control.config import Settings, SettingsError
 from agent_control.fleet import LOCAL
 from agent_control.hub import Hub, create_app
@@ -113,7 +113,7 @@ def test_a_background_loop_that_dies_is_counted_and_started_again(monkeypatch):
     monkeypatch.setattr(hub_module, "SWEEP_SECONDS", 0.01)
 
     async def scenario():
-        hub = Hub(settings(hosts=(("devbox", LOCAL),), prometheus="http://prometheus.invalid"))
+        hub = Hub(settings(hosts=(("devbox", LOCAL),), claude="unused"))
         runs = []
 
         async def flaky():  # dies twice, then stays up
@@ -277,13 +277,6 @@ def test_a_command_that_never_answers_is_given_up_on(tmp_path, monkeypatch):
     assert time.monotonic() - started < 5
 
 
-def test_usage_ages_out():
-    gauges = usage.Usage("http://prometheus.invalid")
-    gauges.values, gauges.at = {"seven_day": 33.0}, time.time()
-    assert gauges.current(time.time()) == {"seven_day": 33.0}
-    assert gauges.current(time.time() + usage.MAX_AGE_SECONDS + 1) is None
-
-
 def test_the_probe_reads_the_cli(tmp_path):
     """probe.py against a stand-in `claude` that prints what the real one printed on devbox."""
     fake = tmp_path / "claude"
@@ -304,14 +297,14 @@ def test_the_probe_reads_the_cli(tmp_path):
 
 def test_a_stopped_session_gets_its_to_do_line_and_the_hubs_own_runs_are_not_shown(tmp_path):
     async def go():
-        hub = Hub(settings(claude="unused", todo_dir=str(tmp_path)))
+        hub = Hub(settings(claude="unused", claude_dir=str(tmp_path)))
         asked = []
 
         async def ask(prompt):
             asked.append(prompt)
             return "Pick mockup A, B or C"
         hub.todos.ask = ask
-        hub.todos.own_pids[99] = 0  # a claude -p of the hub's own, as the probe lists it
+        hub.cli.own_pids[99] = 0  # a claude -p of the hub's own, as the probe lists it
         stopped = dict(REPORT["sessions"][0], status="idle", used=True, replyId="r1", reply="USER ASKED: mock it")
         own = {"pid": 99, "cwd": str(tmp_path), "kind": "interactive", "startedAt": 1, "sessionId": "bbbbbbbb-2", "name": "x-1"}
         hub.ingest(hub.hosts[0], dict(REPORT, sessions=[stopped, own]))
@@ -381,8 +374,8 @@ def test_a_labelled_host_is_probed_and_commanded_at_its_target_and_shown_under_i
 
 def test_the_hubs_own_runs_are_hidden_only_on_the_machine_they_run_on(tmp_path):
     async def go():
-        hub = Hub(settings(hosts=(("DEVBOX", LOCAL), ("LAPTOP", "laptop")), claude="unused", todo_dir=str(tmp_path)))
-        hub.todos.own_pids[11] = 0
+        hub = Hub(settings(hosts=(("DEVBOX", LOCAL), ("LAPTOP", "laptop")), claude="unused", claude_dir=str(tmp_path), todo_lines=False))
+        hub.cli.own_pids[11] = 0
         for host in hub.hosts:
             hub.ingest(host, REPORT)  # pid 11 on both
         return hub.body

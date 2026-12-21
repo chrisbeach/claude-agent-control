@@ -9,7 +9,7 @@ serves them to the display.
   every few seconds, from `claude agents --json` plus each session's transcript.
 - **`hub.py`**: runs one probe per machine, locally or piped to `ssh <target> python3 -`
   (nothing installed remotely but the optional hook below). `fleet.py` shapes the result for the display;
-  `config.py`, `remote.py`, `usage.py` and `metrics.py` do what they say.
+  `config.py`, `remote.py`, `usage.py` and `metrics.py` do what they say; `cli.py` runs `claude -p` for the hub.
 - **`claude_hook.py`**: adds the Claude Code hook that lets a waiting session's row say
   what it asks (see [What is left to do](#what-is-left-to-do)).
 
@@ -67,9 +67,8 @@ Set in `.env` (see `.env.example`). Bad values stop the hub with
 | `AGENT_CONTROL_NEW_SESSION_LAUNCHER` | | `.desktop` launcher id to start there. |
 | `AGENT_CONTROL_FOCUS_COMMAND` | (tap only highlights) | Command that raises a window; see below. |
 | `AGENT_CONTROL_FOCUS_COMMAND_<LABEL>` | the above | Per-machine override; empty turns it off. |
-| `AGENT_CONTROL_CLAUDE` | `claude` if found | CLI for to-do lines; empty turns them off. |
-| `AGENT_CONTROL_PROMETHEUS` | (no gauges) | Prometheus URL for usage gauges. |
-| `AGENT_CONTROL_USAGE_WINDOWS` | `seven_day=WEEK,seven_day_fable=FABLE,five_hour=5H` | Up to 3 gauges, `window=LABEL`. |
+| `AGENT_CONTROL_CLAUDE` | `claude` if found | CLI for to-do lines and usage gauges; empty turns the to-do lines off. |
+| `AGENT_CONTROL_USAGE_WINDOWS` | `seven_day=WEEK,seven_day_fable=FABLE,five_hour=5H` | Up to 3 usage gauges, `window=LABEL`; empty turns them off. |
 | `AGENT_CONTROL_INTERVAL` | `3` | Seconds between probes. |
 | `AGENT_CONTROL_PROTECT_STATUS` | `0` | `1` puts `/healthz` and `/metrics` behind the key. |
 | `AGENT_CONTROL_TIMEZONE` | this machine's | POSIX TZ sent to the display. |
@@ -135,9 +134,9 @@ out; `--check` says whether it is there and `--show` prints the settings block, 
 
 ## Usage gauges
 
-Read from Prometheus, published by an exporter you run:
-
-    claude_allowance_used_percent{window="seven_day"}
-    claude_usage_last_fetch_timestamp_seconds
+Every 5 minutes the hub asks Claude Code how much of the plan is used
+(`claude -p "/usage"`, which costs no tokens), under this machine's login. The windows are
+`five_hour`, `seven_day` (all models) and one per model with a weekly limit of its own, such
+as `seven_day_fable`; one your plan does not report is left out. An API key has none.
 
 Figures older than 30 minutes are hidden.

@@ -42,7 +42,7 @@ I earn from qualifying purchases.</sub>
 - Sessions listed by title, waiting ones first, with state, time in state and tokens
 - Tap on a session to bring it into focus on its host
 - A one-line "left for you to do" under each finished or waiting session (Claude Haiku)
-- Counts per state and per machine; optional plan-usage gauges and status LEDs
+- Counts per state and per machine; how much of your Claude plan is used; optional status LEDs
 - Backlight sleeps 30 minutes after everything is idle; a touch wakes it
 
 ## How it works
@@ -127,7 +127,7 @@ Set in `hub/.env`; see [hub/README.md](hub/README.md).
 
 - **+ opens a session**: `AGENT_CONTROL_NEW_SESSION_HOST` and `_LAUNCHER`.
 - **To-do lines**: on by default; `AGENT_CONTROL_CLAUDE=` turns them off.
-- **Usage gauges**: `AGENT_CONTROL_PROMETHEUS`; needs an exporter of your own, not included.
+- **Usage gauges**: on by default, for a Claude plan; `AGENT_CONTROL_USAGE_WINDOWS` picks them.
 - **Status LEDs**: [firmware/README.md](firmware/README.md#optional-status-leds).
 - **Screen off with your monitors**: `POST /screen?on=0` on the board.
 

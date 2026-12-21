@@ -886,4 +886,4 @@ fi
 if [ "$do_firmware" = 1 ]; then install_firmware; fi
 
 step "Done"
-ok "Taps, the + button, usage gauges and status LEDs: see \"Optional extras\" in the README."
+ok "Taps, the + button and status LEDs: see \"Optional extras\" in the README."

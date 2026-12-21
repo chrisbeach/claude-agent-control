@@ -10,7 +10,7 @@ LOCAL_NAME = "devbox"
 
 
 def settings(**variables):
-    """Settings from just these AGENT_CONTROL_* variables (a key, no claude CLI, unless given), on a hub machine named devbox."""
+    """Settings from just these AGENT_CONTROL_* variables (a key, no to-do lines, unless given), on a hub machine named devbox."""
     environ = {"AGENT_CONTROL_DEVICE_KEY": KEY, "AGENT_CONTROL_CLAUDE": "", **{f"AGENT_CONTROL_{k}": v for k, v in variables.items()}}
     return Settings.from_env(environ, local_name=LOCAL_NAME)
 
@@ -18,7 +18,7 @@ def settings(**variables):
 def test_the_defaults():
     s = settings()
     assert s.hosts == (("devbox", fleet.LOCAL),)  # just this machine
-    assert (s.interval, s.prometheus, s.focus_command, s.claude, s.port, s.bind) == (3.0, "", "", "", 8767, "0.0.0.0")
+    assert (s.interval, s.focus_command, s.port, s.bind) == (3.0, "", 8767, "0.0.0.0")
     assert s.usage_labels == fleet.USAGE_LABELS and s.new_session_host is None
 
 
@@ -49,15 +49,23 @@ def test_hosts_the_hub_cannot_use_stop_it(hosts, complaint):
 
 
 def test_an_empty_setting_is_its_default_as_run_sh_takes_it():
-    s = settings(HOSTS="", INTERVAL="", PORT="", BIND=" ", PROMETHEUS="")
+    s = settings(HOSTS="", INTERVAL="", PORT="", BIND=" ")
     assert (s.hosts, s.interval, s.port, s.bind) == ((("devbox", "local"),), 3.0, 8767, "0.0.0.0")
 
 
 @pytest.mark.parametrize("name, value", [("INTERVAL", "0"), ("INTERVAL", "-1"), ("INTERVAL", "nan"), ("INTERVAL", "fast"),
-                                         ("PORT", "70000"), ("PORT", "http"), ("PROMETHEUS", "prometheus:9090")])
+                                         ("PORT", "70000"), ("PORT", "http")])
 def test_bad_numbers_and_urls_stop_the_hub_naming_the_setting(name, value):
     with pytest.raises(SettingsError, match=f"AGENT_CONTROL_{name}"):
         settings(**{name: value})
+
+
+def test_to_do_lines_can_be_switched_off_and_the_usage_gauges_stay(monkeypatch):
+    monkeypatch.setattr(config, "find_claude", lambda: "/found/claude")
+    assert (settings(CLAUDE="").claude, settings(CLAUDE="").todo_lines) == ("/found/claude", False)
+    assert (settings(CLAUDE="/my/claude").claude, settings(CLAUDE="/my/claude").todo_lines) == ("/my/claude", True)
+    found = Settings.from_env({"AGENT_CONTROL_DEVICE_KEY": KEY}, local_name=LOCAL_NAME)
+    assert (found.claude, found.todo_lines) == ("/found/claude", True)
 
 
 def test_usage_windows_can_be_chosen_and_relabelled_and_switched_off():

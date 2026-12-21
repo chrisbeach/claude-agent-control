@@ -25,8 +25,8 @@ def render(hub, now=None):
         states = [hub.tracker.status(fleet.session_key(h.name, s), s) for s in h.sessions] if h.up(now) else []
         lines += [f'agent_control_sessions{{probed_host="{h.name}",state="{state}"}} {states.count(state)}' for state in fleet.ORDER]
     if hub.usage:
-        lines += header("agent_control_usage_last_fetch_timestamp_seconds", "When Prometheus last answered the allowance query (0: never).")
-        lines += [f"agent_control_usage_last_fetch_timestamp_seconds {hub.usage.fetched_at:.0f}"]
+        lines += header("agent_control_usage_last_fetch_timestamp_seconds", "When Claude Code last said how much of the plan is used (0: never).")
+        lines += [f"agent_control_usage_last_fetch_timestamp_seconds {hub.usage.at:.0f}"]
     lines += header("agent_control_display_last_poll_timestamp_seconds", "When the display last asked for the fleet (0: never).")
     lines += [f"agent_control_display_last_poll_timestamp_seconds {hub.last_display_poll:.0f}"]
     if hub.todos:

@@ -9,6 +9,8 @@ front; tap **+** to start a new one.
 It runs on a **[Waveshare ESP32-S3-Touch-LCD-7](https://link.amazon/B098TS2q7)** in an
 LCARS-inspired style, fed by a small hub that polls `claude agents --json` on each machine.
 
+[Demo here](https://chrisbeach.co.uk/agent-control/)
+
 <sub>The board links in this README are Amazon affiliate links: as an Amazon Associate
 I earn from qualifying purchases.</sub>
 

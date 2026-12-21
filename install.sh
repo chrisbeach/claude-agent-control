@@ -28,6 +28,7 @@ OS="$(uname -s)"
 THIS="$(uname -n)"
 THIS="${THIS%%.*}"   # this machine's name as the hub knows it
 KEY_FILE_DEFAULT="$HOME/.config/agent-control/device_key"
+DOCS="https://github.com/chrisbeach/claude-agent-control/blob/main"
 BOARD_USB_ID="303A:1001"   # the ESP32-S3's own USB JTAG/serial device, on the board's socket marked USB
 BOARD_UART_ID="1A86:55D3"  # the CH343 serial adapter on its other socket, marked UART1
 PIO_CORE_VERSION=6.2.0.post1   # the PlatformIO core (pioarduino's) this is tested with; firmware/platformio.ini's platform needs 6.2 or later
@@ -362,12 +363,16 @@ hook_tool() {
     return "$status"
 }
 
+# more PAGE[#HEADING]: where the documentation explains the step (hub/tests/test_docs.py checks that it is there).
+more() { ok "More about this: $DOCS/$1"; }
+
 machine_name() { if [ "$1" = . ]; then printf '%s' "$THIS"; else printf '%s' "$1"; fi; }
 
 install_hub() {
     step "The hub"
     ok "The hub is a small program that runs on this machine: it collects your Claude Code"
     ok "sessions, and the display shows what it collects."
+    more README.md#how-it-works
 
     step "The hub: Python packages"
     local vpy="$HUB/.venv/bin/python"
@@ -392,6 +397,7 @@ install_hub() {
         mkdir -p "$(dirname "$key_file")"
         ( umask 077; "$PY" -c "import secrets; print(secrets.token_urlsafe(24))" > "$key_file" )
         ok "Wrote a new device key (the secret the display and the hub share) to $key_file"
+        more README.md#security
     else
         ok "Kept your device key"
     fi
@@ -401,6 +407,7 @@ install_hub() {
     hosts="$(hub_setting AGENT_CONTROL_HOSTS)"
     if [ -z "$hosts" ]; then
         ok "Their ssh names, separated by commas. This one is $THIS."
+        more hub/README.md#configuration
         ask AC_HOSTS "Machines" "$THIS"
         hosts="$(printf '%s' "$AC_HOSTS" | tr -d ' ')"
         case "$hosts" in *[!A-Za-z0-9._,@=-]*) die "A machine name can only have letters, digits, dots, dashes and underscores: $hosts" ;; esac
@@ -474,13 +481,14 @@ PY
         esac
     done
     if [ -n "$without" ]; then
+        more hub/README.md#the-claude-code-hook
         if confirm "Install a Claude Code hook on $names, for better summaries of questions?" y; then
             for host in $without; do
                 said="$(hook_tool "$host")" && ok "$(machine_name "$host"): installed" \
                     || warn "$(machine_name "$host"): not installed (${said:-no answer})"
             done
         else
-            ok "Skipped. Later: see \"What is left to do\" in hub/README.md."
+            ok "Skipped. To add it later, run ./install.sh hub again."
         fi
     fi
 
@@ -488,13 +496,14 @@ PY
         step "The hub: this machine's GNOME desktop"
         ok "desktop/install.sh can make a tap on the display raise that session's window here, and"
         ok "the + open a new session: a GNOME Shell extension and a helper, for you only, no sudo."
+        more desktop/README.md
         if confirm "Install them?" n; then
             "$HERE/desktop/install.sh" >/dev/null || warn "desktop/install.sh failed: run it by hand to see why."
             hub_set AGENT_CONTROL_FOCUS_COMMAND
             [ -n "$(hub_setting AGENT_CONTROL_NEW_SESSION_HOST)" ] || hub_set AGENT_CONTROL_NEW_SESSION_HOST "$THIS"
             [ -n "$(hub_setting AGENT_CONTROL_NEW_SESSION_LAUNCHER)" ] || hub_set AGENT_CONTROL_NEW_SESSION_LAUNCHER agent-control-new
             ok "Installed, and set in hub/.env. Log out and back in once: gnome-shell loads an extension only at login."
-            ok "The + opens Ptyxis; for another terminal see desktop/README.md."
+            ok "The + opens Ptyxis; for another terminal: $DOCS/desktop/README.md#the--button"
         else
             ok "Skipped. Later: desktop/install.sh, which prints the settings for hub/.env."
         fi
@@ -720,6 +729,7 @@ install_firmware() {
     install_pio
 
     step "The firmware: settings"
+    more firmware/README.md#settings-and-setup-mode
     if [ -f "$FW/secrets.ini" ]; then
         "$PY" "$FW/tools/board_settings.py" check || die "That is your firmware/secrets.ini as it stands: put it right (secrets.ini.example
 says what each line is), or move it away to be asked for everything again."
@@ -733,7 +743,7 @@ says what each line is), or move it away to be asked for everything again."
         ok "This first build downloads ESP-IDF, its compilers and LVGL (about 2 GB, into"
         ok "$PIO_HOME) and takes several minutes."
     fi
-    ( cd "$FW" && "$PIO" run ) || die "The build failed (its messages are above). firmware/README.md has more on the build."
+    ( cd "$FW" && "$PIO" run ) || die "The build failed (its messages are above). More on the build: $DOCS/firmware/README.md#build-and-flash"
 
     if [ "$FLASH" = 0 ]; then
         ok "Built: firmware/.pio/build/waveshare7/firmware.bin. To flash it, plug the board in and"
@@ -755,6 +765,7 @@ Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./ins
             warn "move the cable to the socket marked USB."
         elif [ "$again" = 1 ]; then
             warn "Try another cable: many only charge. Still nothing? Hold the board's BOOT button while you plug it in, then let go."
+            more README.md#troubleshooting
         fi
         again=1
         if grep -qis microsoft /proc/version; then
@@ -791,7 +802,7 @@ Connect its socket marked USB (not UART1) with a USB-C data cable and run: ./ins
             ok "http://$name.local/status answers: the board is on your network."
         else
             warn "http://$name.local/status does not answer from here. If the screen shows your sessions, .local"
-            warn "names just do not resolve on this network; if not, see \"Troubleshooting\" in the README."
+            warn "names just do not resolve on this network; if not: $DOCS/README.md#troubleshooting"
         fi
     fi
     ok "Later firmware goes over Wi-Fi: cd firmware && ./pio run -t ota"
@@ -886,4 +897,4 @@ fi
 if [ "$do_firmware" = 1 ]; then install_firmware; fi
 
 step "Done"
-ok "Taps, the + button and status LEDs: see \"Optional extras\" in the README."
+ok "Taps, the + button and status LEDs: $DOCS/README.md#optional-extras"

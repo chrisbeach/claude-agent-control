@@ -71,7 +71,7 @@ git clone https://github.com/chrisbeach/claude-agent-control.git ~/claude-agent-
 ```
 
 It asks which machines to show, sets up the hub on this one as a service, offers to add a
-[hook](hub/README.md#what-is-left-to-do) to Claude Code's settings and flashes the board
+[hook](hub/README.md#the-claude-code-hook) to Claude Code's settings and flashes the board
 over USB: use its socket marked `USB`, not `UART1`. Unplug and replug the board
 afterwards, then choose your Wi-Fi on its screen:
 
@@ -114,7 +114,7 @@ Details: [firmware/README.md](firmware/README.md#settings-and-setup-mode).
 | WRONG DEVICE KEY | Give the board the hub's key on its settings page. |
 | A machine shows OFF | `curl http://<hub>:8767/healthz` says why, in ssh's own words. |
 | WINDOW SWITCHING IS NOT SET UP | Set `AGENT_CONTROL_FOCUS_COMMAND` (see below). |
-| A waiting row says only INPUT NEEDED or PERMISSION PROMPT | Add the [hook](hub/README.md#what-is-left-to-do) on that machine: `python3 hub/agent_control/claude_hook.py`. |
+| A waiting row says only INPUT NEEDED or PERMISSION PROMPT | Add the [hook](hub/README.md#the-claude-code-hook) on that machine: `python3 hub/agent_control/claude_hook.py`. |
 
 ## Optional extras
 
@@ -126,8 +126,8 @@ Set in `hub/.env`; see [hub/README.md](hub/README.md).
   ![Three Claude Code terminals on a GNOME desktop, each raised by a tap and outlined in its state's colour](docs/screenshots/desktop.gif)
 
 - **+ opens a session**: `AGENT_CONTROL_NEW_SESSION_HOST` and `_LAUNCHER`.
-- **To-do lines**: on by default; `AGENT_CONTROL_CLAUDE=` turns them off.
-- **Usage gauges**: on by default, for a Claude plan; `AGENT_CONTROL_USAGE_WINDOWS` picks them.
+- **[To-do lines](hub/README.md#to-do-lines)**: on by default; `AGENT_CONTROL_CLAUDE=` turns them off.
+- **[Usage gauges](hub/README.md#usage-gauges)**: on by default, for a Claude plan; `AGENT_CONTROL_USAGE_WINDOWS` picks them.
 - **Status LEDs**: [firmware/README.md](firmware/README.md#optional-status-leds).
 - **Screen off with your monitors**: `POST /screen?on=0` on the board.
 

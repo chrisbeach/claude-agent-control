@@ -11,7 +11,7 @@ serves them to the display.
   (nothing installed remotely but the optional hook below). `fleet.py` shapes the result for the display;
   `config.py`, `remote.py`, `usage.py` and `metrics.py` do what they say; `cli.py` runs `claude -p` for the hub.
 - **`claude_hook.py`**: adds the Claude Code hook that lets a waiting session's row say
-  what it asks (see [What is left to do](#what-is-left-to-do)).
+  what it asks (see [The Claude Code hook](#the-claude-code-hook)).
 
 Each probe's SSH connection is reused (ControlMaster) for taps and "+".
 
@@ -113,16 +113,20 @@ Elsewhere, write your own (`wmctrl`/`xdotool` on X11, `tmux switch-client` under
 desktop with a systemd user manager. On GNOME, `desktop/install.sh` provides
 `agent-control-new`; elsewhere start from `examples/claude-terminal.desktop`.
 
-## What is left to do
+## To-do lines
 
 When a session stops, the hub asks `claude -p --model haiku` (one short call per
 finished turn) to summarise what it needs from you, e.g. "APPROVE GIT PUSH ORIGIN
 MAIN". A line starting NOTHING dims the row. The calls run under this machine's Claude
 login, whichever machine the session is on. One that fails is tried again, less and less often.
 
-A session waiting at a permission prompt or a question gets its line only with a Claude
-Code hook on its machine; without it the row says INPUT NEEDED or PERMISSION PROMPT.
-`../install.sh hub` offers to add it where it is missing, or:
+A session waiting at a permission prompt or a question needs the hook below for its line.
+
+## The Claude Code hook
+
+Lets the display say what a session is asking, e.g. "APPROVE GIT PUSH ORIGIN MAIN". Without
+it, a session waiting at a permission prompt or a question says only PERMISSION PROMPT or
+INPUT NEEDED. Each machine needs its own. `../install.sh hub` offers to add it where it is missing, or:
 
     python3 agent_control/claude_hook.py                      # this machine
     ssh <machine> python3 - < agent_control/claude_hook.py    # another machine

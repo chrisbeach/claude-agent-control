@@ -3,6 +3,7 @@
 # from the file to the compiler as C strings, so any character in a Wi-Fi name or
 # password arrives as it was typed. tools/board_settings.py has the rules.
 import os
+import subprocess
 import sys
 
 Import("env")
@@ -19,7 +20,25 @@ if os.path.isfile(sdkconfig) and os.path.getmtime(defaults) > os.path.getmtime(s
     print("sdkconfig.defaults has changed: making %s from it again" % os.path.basename(sdkconfig))
     os.remove(sdkconfig)
 
-directory = os.path.join(env.subst("$BUILD_DIR"), "settings")
+# The firmware's version is what git describe says when CMake configures, which PlatformIO has it do again
+# only when a build file changes: after a git pull that changes none, the new build would carry the old
+# version. Without its cache, CMake configures again.
+build = env.subst("$BUILD_DIR")
+try:
+    version = subprocess.run(["git", "describe", "--always", "--tags", "--dirty"], cwd=project,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True).stdout.strip()
+except OSError:
+    version = ""  # no git: ESP-IDF calls it version 1
+stamp = os.path.join(build, "git_version")
+cache = os.path.join(build, "CMakeCache.txt")
+if not env.IsCleanTarget():
+    if os.path.isfile(cache) and (not os.path.isfile(stamp) or open(stamp).read() != version):
+        os.remove(cache)
+    os.makedirs(build, exist_ok=True)
+    with open(stamp, "w") as f:
+        f.write(version)
+
+directory = os.path.join(build, "settings")
 env.Append(CPPPATH=[directory])
 if not env.IsCleanTarget():
     try:

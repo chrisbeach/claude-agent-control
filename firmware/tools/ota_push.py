@@ -20,6 +20,7 @@ import urllib.request
 
 APP_DESC_OFFSET = 0x20  # image header (24) + first segment header (8)
 APP_DESC_MAGIC = 0xABCD5432
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a LAN address: never by way of a proxy
 
 
 def read_app_desc(path):
@@ -40,7 +41,7 @@ def read_app_desc(path):
 
 
 def get_status(host, timeout=4):
-    with urllib.request.urlopen(f"http://{host}/status", timeout=timeout) as r:
+    with OPENER.open(f"http://{host}/status", timeout=timeout) as r:
         return json.load(r)
 
 
@@ -84,7 +85,7 @@ def main():
     print(f"uploading {size} bytes to http://{args.host}/ota ...")
     started = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=300) as r:
+        with OPENER.open(req, timeout=300) as r:
             reply = json.load(r)
     except urllib.error.HTTPError as e:
         sys.exit(f"device refused the image: HTTP {e.code} {e.read().decode(errors='replace')}")

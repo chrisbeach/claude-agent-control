@@ -58,7 +58,7 @@ CONFIG_LV_USE_DEMO_WIDGETS=n
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 
-# Logs over the USB-C port (the only serial connection on this board).
+# Logs over the USB-C socket marked USB, the one install.sh flashes through; UART1 beside it stays silent.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # app_main builds the whole LVGL screen (fonts, ~60 widgets); the 3.5 KB default overflowed once the header strip was added.

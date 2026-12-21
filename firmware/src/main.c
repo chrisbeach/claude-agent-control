@@ -93,7 +93,10 @@ static void show_link(ui_link_t link, const char *detail) {
     lvgl_port_unlock();
 }
 
+/* After any failure the next request is one the hub answers at once: with the rev still in hand it would be held
+ * until something changes, up to LONG_POLL_SECONDS, the screen saying NO LINK all the while. */
 static void show_fetch_failure(void) {
+    rev[0] = '\0';
     if (!have_model) show_link(UI_LINK_FETCHING, NULL);
     else if (esp_timer_get_time() - last_good_us > (int64_t)LINK_LOST_SECONDS * 1000000) show_link(UI_LINK_LOST, NULL);
 }
@@ -148,6 +151,7 @@ static bool fetch_once(void) {
         else if (result.status != 200) snprintf(detail, sizeof(detail), "HUB ANSWERED %d", result.status);
         else snprintf(detail, sizeof(detail), "UNREADABLE ANSWER");
         show_link(UI_LINK_ERROR, detail);
+        rev[0] = '\0'; /* as after a failed request */
         return false;
     }
 
@@ -181,6 +185,7 @@ static void fetch_task(void *arg) {
         if (!wifi_connected()) {
             if (was_connected) {
                 fetch_session_close(&session);
+                rev[0] = '\0'; /* as after a failed request: see show_fetch_failure */
                 show_link(have_model ? UI_LINK_LOST : UI_LINK_WIFI, have_model ? NULL : settings->wifi_ssid);
             }
             was_connected = false;

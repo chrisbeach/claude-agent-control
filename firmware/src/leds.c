@@ -142,6 +142,10 @@ static esp_err_t leds_handler(httpd_req_t *req) {
         p += 6;
         if (*p == ',') p++;
     }
+    if (n == 0) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        return httpd_resp_sendstr(req, "c= needs a colour\n");
+    }
     for (int i = n; i < LEDS; i++) memcpy(next[i], next[n - 1], 3); /* one colour = all bands */
     uint8_t pulse = 0;
     if (httpd_query_key_value(query, "p", flags, sizeof(flags)) == ESP_OK) {
